@@ -78,12 +78,14 @@ func main() {
 		return
 	}
 
+	var failed int
 	var dwells []time.Duration
 	states := map[string]int{}
 	start := 0
 	for _, id := range splitComma(*claims) {
 		var c claimView
 		if err := fetch(*base, "/api/v1/lifecycle/claims/"+id, &c); err != nil {
+			failed++
 			fmt.Printf("claim %s: unreadable (%v)\n", id, err)
 			continue
 		}
@@ -109,6 +111,12 @@ func main() {
 	fmt.Println("\nThis output is an input to contestation, never a verdict: a flag is")
 	fmt.Println("raised to a venue where the operator answers; disposition belongs to")
 	fmt.Println("the contested federation, not to this tool or its operator.")
+
+	if failed > 0 {
+		readable := start
+		fmt.Fprintf(os.Stderr, "govread: incomplete claim read: %d requested, %d readable, %d failed\n", readable+failed, readable, failed)
+		os.Exit(1)
+	}
 }
 
 func splitComma(s string) []string {
