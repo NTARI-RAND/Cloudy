@@ -81,7 +81,13 @@ func main() {
 	var dwells []time.Duration
 	states := map[string]int{}
 	start := 0
+	seen := make(map[string]struct{})
 	for _, id := range splitComma(*claims) {
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+
 		var c claimView
 		if err := fetch(*base, "/api/v1/lifecycle/claims/"+id, &c); err != nil {
 			fmt.Printf("claim %s: unreadable (%v)\n", id, err)
