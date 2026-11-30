@@ -1,7 +1,8 @@
 // Command govread is the governance read's first rendering: it reads one
 // operator's claim-lifecycle surface (the consumer API) and prints the
 // STRUCTURE a governance reader may consider — dwell shape, state counts,
-// transition history — with the evidence label carried on every line.
+// and optional transition history. The run and each timeline entry carry
+// the evidence label.
 //
 // It is a legibility tool that confers no authority. It computes no score,
 // ranks nothing, decides nothing, and prints facts a human contests: the
@@ -54,6 +55,7 @@ func fetch(base, path string, v any) error {
 func main() {
 	base := flag.String("operator", "http://localhost:8088", "operator consumer-API base URL")
 	claims := flag.String("claims", "", "comma-separated claim IDs to read (the lifecycle surface is per-claim; discovery of all claims arrives with the register read)")
+	timeline := flag.Bool("timeline", false, "show each claim transition with its evidence label")
 	flag.Parse()
 
 	var cp checkpointMsg
@@ -93,6 +95,14 @@ func main() {
 			dwells = append(dwells, time.Since(filed))
 		}
 		fmt.Printf("claim %s: state=%s filed=%s transitions=%d\n", short(id), c.State, c.FiledAt, len(c.Transitions))
+		if *timeline {
+			for _, transition := range c.Transitions {
+				fmt.Printf("  transition %s at %s [evidence: %s]\n", transition.Kind, transition.At, label)
+			}
+			if len(c.Transitions) == 0 {
+				fmt.Printf("  no transitions [evidence: %s]\n", label)
+			}
+		}
 		start++
 	}
 
