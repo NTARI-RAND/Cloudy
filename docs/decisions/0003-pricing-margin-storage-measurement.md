@@ -49,7 +49,7 @@ NTARI collects published regional electricity rates (for example the LG&E and KU
 
 ## Consequences
 
-- **sohocloud-protocol:** the fee-terms change named in 0002 ("SPEC first, then a version bump") now carries these price inputs: rate, power draw, margin, and for storage the drive's power draw and capacity, with usage in seconds and byte-seconds. The President approved starting that change on 2026-12-07.
+- **sohocloud-protocol:** the fee-terms change named in 0002 ("SPEC first, then a version bump") is approved to start (President, 2026-12-07). The protocol keeps member-economy terms out of the wire, so that change decides separately which, if any, of these price inputs travel on it. Prices between members are settled by their frontend either way (0002).
 - **SoHoLINK:** jobs on operator-registered computers (slice 2) meter run time in seconds and storage in byte-seconds. It still holds no member money (0002).
 - **Cloudy:** shows each producer's stated rate, power draw and margin before a buyer commits; adds up usage exactly and settles each trade itself, rounding only at payment.
 
