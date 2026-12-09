@@ -14,7 +14,7 @@ Decision 0002 priced work as the producer's electricity rate × the computer's p
 
 ### The producer sets a margin
 
-Every price is the producer's power cost plus a **margin**: a percentage of that power cost, chosen by the producer. A margin of 0% sells at cost.
+Every price is the producer's power cost plus a **margin**: a percentage of that power cost, chosen by the producer. A margin of 0% sells at cost. The margin may be negative: a producer may sell below cost.
 
 Like the rate and the power draw, the margin is stated by the producer and not checked. Buyers see it before they buy and can go elsewhere; the covenant answers a producer who misstates (0002, "How work is priced").
 
@@ -39,9 +39,11 @@ Example: a drive that draws 5 watts and holds 1 TB stores 100 GB for a member, s
 
 Small amounts must add up correctly, not round to zero:
 
-- **Usage is counted in whole numbers at fine grain:** compute in seconds of run time; storage in bytes held × seconds held. Storage can be shown to people in KB, MB or GB, but is measured in bytes.
+- **Usage is counted in whole numbers at fine grain:**
+  - **Compute** in milliseconds of run time, so a 0.4-second job counts as 400 ms. Any fraction of a millisecond rounds up to the next whole millisecond.
+  - **Storage** in bytes of space used (the size rounded up to the block, as above) × seconds held. Time held rounds up to the next whole second, the same way space rounds up to a block. Storage can be shown to people in KB, MB or GB, but is measured in bytes.
 - **Usage is added up exactly**, and turned into money only when payment happens (when a trade settles).
-- **Rounding happens once, at payment**, to the smallest unit of the settlement (for escrow in dollars, the cent). Nothing is rounded before that.
+- **Money is rounded once, at payment**, to the smallest unit of the settlement (for escrow in dollars, the cent). No money amount is rounded before that; the only rounding before payment is the usage rounding named above (space to the block, compute time to the millisecond, storage time to the second).
 
 ### Regional rates
 
