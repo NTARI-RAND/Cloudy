@@ -74,7 +74,7 @@ func TestMarketplaceBrowseFilters(t *testing.T) {
 	a := browseListing(t, s, 1, market.CategoryComputer, market.AcceptedRails{Fiat: true})
 	b := browseListing(t, s, 2, market.CategoryComputer, market.AcceptedRails{MemberCredit: true})
 	c := browseListing(t, s, 1, market.CategoryComputer, market.AcceptedRails{Fiat: true, MemberCredit: true})
-	_ = browseListing(t, s, 1, market.CategorySmartTV, market.AcceptedRails{Fiat: true})
+	d := browseListing(t, s, 1, market.CategorySmartTV, market.AcceptedRails{Fiat: true})
 	pub, _ := key(1)
 	makerQuery := "?category=computer&maker="
 	for _, tc := range []struct {
@@ -85,6 +85,10 @@ func TestMarketplaceBrowseFilters(t *testing.T) {
 		{"?category=computer&rail=member_credit", []string{b, c}},
 		{"?category=computer&rail=fiat&rail=member_credit", []string{a, b, c}},
 		{makerQuery + hx(pub) + "&rail=member_credit", []string{c}},
+		{"?maker=" + hx(pub), []string{a, c, d}},
+		{"?rail=fiat", []string{a, c, d}},
+		{"?maker=" + hx(pub) + "&rail=member_credit", []string{c}},
+		{"?category=&maker=" + hx(pub), []string{a, c, d}},
 		{makerQuery + strings.ToUpper(hx(pub)), []string{a, c}},
 		{makerQuery + strings.Repeat("00", ed25519.PublicKeySize), []string{}},
 	} {

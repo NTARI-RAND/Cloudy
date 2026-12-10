@@ -17,7 +17,8 @@ func TestMarketplaceBrowsePageBounds(t *testing.T) {
 		want  int
 		next  any
 	}{
-		{"?category=computer", 103, nil},
+		{"?category=computer", 50, prefix + "50"},
+		{"?category=computer&cursor=" + prefix + "50", 50, prefix + "100"},
 		{"?category=computer&cursor=0", 50, prefix + "50"},
 		{"?category=computer&limit=100", 100, prefix + "100"},
 		{"?category=computer&limit=100&cursor=" + prefix + "100", 3, nil},
