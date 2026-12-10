@@ -2,6 +2,7 @@ package consumerapi
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -121,14 +122,21 @@ func (s *Server) handleLifecycleConsistency(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) serveConsistency(w http.ResponseWriter, r *http.Request, prove func(uint64) ([]record.Hash, uint64, error)) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid consistency query")
+		return
+	}
+	if len(query["from"]) > 1 {
+		writeErr(w, http.StatusBadRequest, "from must appear at most once")
+		return
+	}
 	var from uint64
-	if q := r.URL.Query().Get("from"); q != "" {
-		// Parse the entire decimal value; signs, whitespace, and suffixes are
-		// not tree sizes. Omitted and empty values retain the zero default.
-		var err error
-		from, err = strconv.ParseUint(q, 10, 64)
+	// Omitted and empty values retain the zero default.
+	if value := query.Get("from"); value != "" {
+		from, err = strconv.ParseUint(value, 10, 64)
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, "from must be a non-negative integer")
+			writeErr(w, http.StatusBadRequest, "from must be an unsigned 64-bit decimal integer")
 			return
 		}
 	}
