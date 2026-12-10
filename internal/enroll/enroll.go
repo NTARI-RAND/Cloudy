@@ -233,8 +233,8 @@ const channelEmail = "email"
 
 // ---- individual steps (each maps to one coordinator endpoint) ----
 
-// Apply registers the operator. A 409 (duplicate slug/email) is returned as an
-// *HTTPError so callers can treat a re-run as idempotent.
+// Apply registers the operator. On a conflict, the error includes an
+// *HTTPError and Status reports 409, even when reading the body also fails.
 func (c *Client) Apply(ctx context.Context, cfg Config) (ApplyResponse, error) {
 	var out ApplyResponse
 	err := c.do(ctx, http.MethodPost, "/operators/apply",

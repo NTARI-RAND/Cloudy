@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,9 +36,12 @@ func TestGovreadReadsDistinctClaimsInInputOrder(t *testing.T) {
 	}))
 	defer server.Close()
 
-	output, err := exec.Command("go", "run", ".", "-operator", server.URL, "-claims", "Z,A,Z").CombinedOutput()
+	cmd := exec.Command("go", "run", ".", "-operator", server.URL, "-claims", "Z,A,Z")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("govread failed: %v\n%s", err, output)
+		t.Fatalf("govread failed: %v\n%s\n%s", err, output, &stderr)
 	}
 
 	want := []string{"Z", "A"}
@@ -46,6 +50,10 @@ func TestGovreadReadsDistinctClaimsInInputOrder(t *testing.T) {
 		t.Errorf("claim reads = %v, want %v", reads, want)
 	}
 	mu.Unlock()
+
+	if got := stderr.String(); got != "govread: skipping duplicate claim ID Z\n" {
+		t.Errorf("unexpected duplicate note: %s", got)
+	}
 
 	var printed []string
 	dwells := 0
