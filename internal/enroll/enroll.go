@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -252,7 +253,7 @@ func (c *Client) RegisterKeys(ctx context.Context, slug string, ks *opcred.Keyse
 	}
 	var out registerKeysResponse
 	err := c.do(ctx, http.MethodPost, "/operators/"+slug+"/keys",
-		registerKeysRequest{Algo: operator.AlgoEd25519, PublicKeys: enc}, &out)
+		registerKeysRequest{Algo: ks.Algorithm(), PublicKeys: enc}, &out)
 	return out.Registered, err
 }
 
@@ -307,6 +308,38 @@ func (c *Client) ConformanceSubmit(ctx context.Context, slug, runID string, req 
 	var out conformanceSubmitResponse
 	err := c.do(ctx, http.MethodPost, "/operators/"+slug+"/conformance/"+runID+"/submit", req, &out)
 	return out, err
+}
+
+// Upgrade starts a signed whole-keyset transition and submits fresh proofs.
+func (c *Client) Upgrade(ctx context.Context, slug, coordinatorID string, current, replacement *opcred.Keyset) (string, error) {
+	signer := opcred.NewTransmissionSigner(slug, current)
+	auth, err := signer.AuthorizeUpgrade(coordinatorID, replacement)
+	if err != nil {
+		return "", err
+	}
+	var start conformanceStartResponse
+	err = c.do(ctx, http.MethodPost, "/operators/"+url.PathEscape(slug)+"/keyset-upgrade", struct {
+		Authorization operator.OperatorTransmission `json:"authorization"`
+		PublicKeys    [][]byte                      `json:"public_keys"`
+	}{auth, replacement.PublicKeys()}, &start)
+	if err != nil {
+		return "", fmt.Errorf("start upgrade: %w", err)
+	}
+	if start.RunID == "" || len(start.ChallengesA) == 0 || len(start.ChallengesB) == 0 {
+		return "", errors.New("enroll: missing upgrade run or conformance challenges")
+	}
+	answers, err := AnswerChallenges(slug, replacement, start)
+	if err != nil {
+		return start.RunID, err
+	}
+	grade, err := c.ConformanceSubmit(ctx, url.PathEscape(slug), url.PathEscape(start.RunID), answers)
+	if err != nil {
+		return start.RunID, err
+	}
+	if !grade.Passed || !grade.Activated {
+		return start.RunID, fmt.Errorf("replacement keys did not activate: %s", failedDetail(grade.Results))
+	}
+	return start.RunID, nil
 }
 
 // Enroll runs the whole lifecycle to activation. It is the reusable entry

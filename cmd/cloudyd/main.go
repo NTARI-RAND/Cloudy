@@ -36,6 +36,7 @@ func main() {
 	var rc relayConfig
 	flag.StringVar(&rc.Orchestrator, "orchestrator", "", "orchestrator base URL; when set, relay members' nodes to it (decision 0001)")
 	flag.StringVar(&rc.OperatorID, "operator-id", "", "operator id this frontend enrolled under (cloudy-enroll -slug)")
+	flag.StringVar(&rc.KeyAlgorithm, "operator-key-algorithm", "ed25519", "operator signature suite: ed25519 or ml-dsa-65")
 	flag.StringVar(&rc.KeysDir, "operator-keys", "", "directory of the operator's 7 key-seed files (cloudy-enroll -keys)")
 	flag.StringVar(&rc.NodesFile, "nodes", "", "file of enrolled nodes: one \"<node-id> <base64 public key>\" per line; node IDs are lowercase UUIDs")
 	flag.DurationVar(&rc.Beat, "relay-beat", 0, "forward at most one heartbeat per node per this interval (default 60s)")

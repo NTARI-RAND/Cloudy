@@ -29,6 +29,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/NTARI-RAND/sohocloud-protocol/signature"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -53,7 +54,8 @@ func main() {
 		selftest  = flag.Bool("selftest", true, "run a store->audit->echo self-test and exit (ignored with -coordinator)")
 		coordURL  = flag.String("coordinator", "", "your frontend's base URL (cloudyd); when set, run the agent → coordinator loop")
 		keyPath   = flag.String("node-key", "cloudy-node.key", "node ed25519 key file (hex seed); created with mode 0600 if missing")
-		coordPub  = flag.String("coordinator-key", "", "coordinator ed25519 public key (hex); assignments are verified against it")
+		coordPub  = flag.String("coordinator-key", "", "coordinator public key in hex; assignments are verified against it")
+		coordAlgo = flag.String("coordinator-key-algorithm", signature.Ed25519, "coordinator signature suite: ed25519 or ml-dsa-65")
 		class     = flag.String("class", string(listing.ClassStandard), "compute class: micro | standard | server")
 		hbEvery   = flag.Duration("heartbeat", 30*time.Second, "heartbeat interval")
 		pollEvery = flag.Duration("poll", 10*time.Second, "job poll interval")
@@ -105,7 +107,7 @@ func main() {
 	if *coordURL != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := runLoop(ctx, agent, reg, log, *coordURL, nodeID, *keyPath, *coordPub, *class, *hbEvery, *pollEvery); err != nil {
+		if err := runLoop(ctx, agent, reg, log, *coordURL, nodeID, *keyPath, *coordPub, *coordAlgo, *class, *hbEvery, *pollEvery); err != nil {
 			log.Error("coordinator loop", "err", err)
 			os.Exit(1)
 		}
@@ -173,19 +175,31 @@ func runSelfTest(ctx context.Context, agent *Agent, log *slog.Logger) {
 // runLoop runs the agent → coordinator loop until ctx ends, serving the pinned
 // service alongside it when there is one.
 func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *slog.Logger,
-	coordURL, nodeID, keyPath, coordPubHex, class string, hb, poll time.Duration) error {
+	coordURL, nodeID, keyPath, coordPubHex, coordAlgo, class string, hb, poll time.Duration) error {
 	key, err := loadOrCreateKey(keyPath)
 	if err != nil {
 		return err
 	}
 	var coordKey ed25519.PublicKey
+	var coordPQKey []byte
+	if signature.PublicKeySize(coordAlgo) == 0 {
+		return fmt.Errorf("unsupported -coordinator-key-algorithm %q", coordAlgo)
+	}
+	if coordAlgo == signature.MLDSA65 && coordPubHex == "" {
+		return fmt.Errorf("-coordinator-key is required with ml-dsa-65")
+	}
 	if coordPubHex != "" {
 		raw, err := hex.DecodeString(strings.TrimSpace(coordPubHex))
-		if err != nil || len(raw) != ed25519.PublicKeySize {
-			return fmt.Errorf("-coordinator-key: want %d bytes of hex", ed25519.PublicKeySize)
+		if err != nil || !signature.ValidPublicKey(coordAlgo, raw) {
+			return fmt.Errorf("-coordinator-key: want valid %s key in hex", coordAlgo)
 		}
-		coordKey = raw
+		if coordAlgo == signature.MLDSA65 {
+			coordPQKey = raw
+		} else {
+			coordKey = ed25519.PublicKey(raw)
+		}
 	}
+
 	switch listing.ComputeClass(class) {
 	case listing.ClassMicro, listing.ClassStandard, listing.ClassServer:
 	default:
@@ -204,7 +218,7 @@ func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *s
 	l := &Loop{
 		Agent: agent, Coord: coord.DialWith(coordURL, noderelay.NodeAuth(identity.NodeID(nodeID), key, nil)),
 		Node: identity.NodeID(nodeID),
-		Key:  key, CoordKey: coordKey, Class: listing.ComputeClass(class),
+		Key:  key, CoordKey: coordKey, CoordMLDSA65Key: coordPQKey, Class: listing.ComputeClass(class),
 		Heartbeat: hb, Poll: poll, Log: log,
 	}
 	if err := l.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
