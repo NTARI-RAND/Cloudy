@@ -13,8 +13,10 @@
 // 0002). The unit of money is whatever the frontend settles in (dollars under
 // escrow); this package does not know or move money, it only computes amounts.
 //
-// Status: library only. Nothing in Cloudy calls it yet; paid jobs (SoHoLINK
-// slice 2 and Cloudy's job flow) will.
+// Status: library only. Nothing calls it yet. SoHoLINK slice 2 meters usage;
+// Cloudy's job flow prices it here. When a second frontend exists, both
+// frontends in a trade must compute the same amount, and the formula will need
+// a shared package both can import.
 package pricing
 
 import (
@@ -92,8 +94,10 @@ func (m Margin) check() error {
 }
 
 // factor returns (1 + margin) exactly.
+// It sums in big integers, so no stated margin can wrap around.
 func (m Margin) factor() *big.Rat {
-	return big.NewRat(10000+int64(m), 10000)
+	num := new(big.Int).Add(big.NewInt(10000), big.NewInt(int64(m)))
+	return new(big.Rat).SetFrac(num, big.NewInt(10000))
 }
 
 // ComputeTerms are what a producer states for compute.

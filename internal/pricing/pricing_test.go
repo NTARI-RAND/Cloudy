@@ -172,3 +172,31 @@ func TestSettle_RoundsOnceByChosenRule(t *testing.T) {
 		t.Error("negative amount settled")
 	}
 }
+
+// A huge stated margin must not wrap into a negative price.
+func TestMargin_HugeDoesNotWrap(t *testing.T) {
+	terms := ComputeTerms{Rate: rate(t, "0.12"), DrawMilliW: 5000, Margin: Margin(1<<63 - 1)}
+	got, err := ComputeAmount(terms, big.NewInt(3_600_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sign() <= 0 {
+		t.Errorf("huge margin gave price %s; want positive", got.RatString())
+	}
+}
+
+func TestStorageAmount_NoCapacity(t *testing.T) {
+	terms := StorageTerms{Rate: rate(t, "0.12"), DriveMilliW: 5000}
+	if _, err := StorageAmount(terms, big.NewInt(1)); !errors.Is(err, ErrNoCapacity) {
+		t.Errorf("zero capacity = %v; want ErrNoCapacity", err)
+	}
+}
+
+func TestSettle_RefusesBadMinorUnits(t *testing.T) {
+	a, _ := new(big.Rat).SetString("0.0438")
+	for _, minor := range []int64{0, -100} {
+		if _, err := Settle(a, minor, RoundDown); err == nil {
+			t.Errorf("minorPerUnit %d accepted", minor)
+		}
+	}
+}
