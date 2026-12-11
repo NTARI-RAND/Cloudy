@@ -1,96 +1,89 @@
 # Conformance — Janus-Facing Architecture
 
-The repo's self-description in the architecture's own terms, stated **before** anything product-specific, per the architecture's ordering rule. Every conformance claim is bound to the mechanism and check that enforces it, or it is labeled a stand-in or stub. Unbound prose is marketing.
+The repo's self-description in the architecture's own terms, stated **before** anything product- or deployment-specific, per the architecture's ordering rule. Every conformance claim is bound to the mechanism and check that enforces it, or it is labeled a stand-in. Unbound prose is marketing.
 
-The architecture is **Janus-Facing Architecture (JFA)** — NTARI's unified architecture document, free documentation under the project's AGPL-3.0 commons.
+The architecture is **Janus-Facing Architecture (JFA)** — NTARI's unified architecture document, free documentation under the project's AGPL-3.0 commons. It names roles, never products; this repo declares which role it fills.
 
 ## Role declaration
 
-Cloudy is a **front end** of a JFA substrate — the member-facing application — and the home of the **member-economy layers** the substrate coordination protocol deliberately does not define: the per-operator dialog record, the reputation covenant, and member-issued credit. Members exist here and only here; the coordination wire below this repo knows no persons. Cloudy is a standalone, forkable product: it speaks the published protocol and any conformant coordinator can serve it.
+SoHoLINK is the **coordinator** of a JFA **substrate**: node-side orchestration — node recognition via capability listings, matching and scheduling, the employment lifecycle, fee declarations, fiat settlement, dispute handling — and federation of front ends. The coordinator is a **pluggable role**: any conformant implementation may replace it, and a front end may run its own or match directly against nodes. The substrate guarantee it serves: **coordination on infrastructure participants can own — no unremovable hosting chokepoint.**
 
 | This repo's term | Architecture role |
 |---|---|
-| `internal/record` | the **per-operator dialog ledger** — append-only, dialog-sealed, witnessed |
-| `internal/covenant` | the **assessment scale** implementation (member reputation as covenant) |
-| `internal/economy` | **member-issued credit** (the member economy) |
-| `internal/coord` | consumption of the substrate **coordination protocol** |
-| `internal/enroll` | **frontend-as-operator enrollment** with a coordinator (apply → keys → verify → conformance → active) |
-| Member | a person, platform-scoped; PII stays member-local and erasable |
+| Coordinator (this repo) | the coordinator: node-side orchestration, pluggable, replaceable |
+| Frontend (Cloudy et al.) | a front end: the member-facing application; where members and the member economy live |
+| Node | participant-owned infrastructure |
+| `participants` table, portal, agent | **transitional member surfaces** — front-end-owned capabilities hosted here pending migration, labeled as such in CLAUDE.md |
 
-## Invariants and their bindings — as of `main`
+## Invariants and their bindings
 
-Statuses are stated per the architecture's honesty rule. Built member-layer work beyond this exists in the open PR stack and updates this table as it lands.
-
-| Invariant (architecture) | Status on main | Mechanism / check |
+| Invariant (architecture) | Mechanism here | Check |
 |---|---|---|
-| Record is **append-only**; corrections are new entries | **Built** | `internal/record`: Store/Log expose Append only — update and delete are absent verbs; package doc states the structural rules; tests |
-| Record is **dialog-sealed** — what two members agreed, not what one asserts | **Built** | Dual-seal verification over canonical bytes; self-dialog rejected at construction |
-| **No PII in the commons**; narrative stays member-local and erasable | **Built** | Commons types carry hashes, keys, and instants only; erasable content lives in a type-disjoint member-local store |
-| **Witnessing** with structural independence; a single-witness deployment is a labeled stand-in | **Built (stand-in)** | Witness countersignatures with pairwise-independence verification; the StandIn label is computed, not asserted |
-| Covenant: **never average**; full distribution; symmetric; gates whether-never-how-much | **Built, except the trust gate** | `internal/covenant`: full distribution per relation, never averaged (`TestInvariant_L8_NoScalarAggregation`); No Trust requires a justifying comment hash; answers annotate, never erase (`TestAnswersCloseTheSymmetryBreach`). "Never how much" holds: the credit limit is never derived from standing (`TestInvariant_L9_OperatorSetUniformLimit`). **Not yet wired:** "gates whether" — no spend path consults standing before admitting a trust-based trade |
-| Economy: balances a **deterministic function of the sealed record**; zero-sum; escrow-first; earned-never-bought | **Built** | `internal/economy`: replay re-derives every balance (`TestOpenReplaysHistory`, `TestOpenDetectsTamper`); zero-sum (`TestInvariant_L1_ZeroSumBalance`); escrow-first, one governed switch (`TestPostRejectedInEscrowMode`, `TestModeSwitchIsOneRecord`); earned never bought (`TestInvariant_L2_EarnedNeverBought`); sovereign unit (`TestInvariant_L3_SovereignUnits`); one operator-set limit (`TestInvariant_L9_OperatorSetUniformLimit`) |
-| **Single participant identity** — one member, simultaneously contributor and consumer | Design-binding | No producer/consumer split exists in any schema or type; binds every member surface as it lands |
-| **Forkability** | Built | Consumes the coordination protocol at a published version tag; no coordinator is privileged |
-
-## JFA registry bindings
-
-Tests that bind an ID from the Janus invariant registry (`jfa-conformance-suite.py` in NTARI-RAND/Janus) are named `TestInvariant_<ID>_<Name>`, with any `-` in the ID written `_` (so `REC-six-holders` becomes `TestInvariant_REC_six_holders_…`). `go test -run TestInvariant_ -v ./...` lists every binding and its result.
-
-| Registry ID | Test | What it adds beyond the package's existing tests |
-|---|---|---|
-| **REC-witness-minimum** — fewer than two independent witnesses forces the unfederated label | `internal/record` `TestInvariant_REC_witness_minimum_UnfederatedLabel` | The label is computed: it stays on for zero or one witness, and when the "second" is the operator, the same witness twice, a forged signature, or a cosignature of another checkpoint; it drops only for two verified, operator-independent witnesses. Every served struct with `countersignatures` also carries a `stand_in` bool, set from a `StandIn(…)` call, never a constant. Named exception: the relay's `BundleMsg`, which by design leaves counting to readers |
-| **COV-adjudicators** — adjudication conduct ratable by the parties to the adjudication | `internal/consumerapi` `TestInvariant_COV_adjudicators_PartiesRateTheAdjudicator` | Both complainant and respondent can rate the operator's conduct; a stranger, a non-party trader, a party on an unclaimed exchange, and the operator itself cannot; the relation rates only the adjudicator; ratings form their own distribution, never pooled into trade; only the operator answers. **Residual:** the cross-platform half (witnesses rated as adjudicators) awaits witness-layer adjudication, which is not built |
-| **COV-operators-adjudicate** — platform operators adjudicate | `internal/dispute` `TestInvariant_COV_operators_adjudicate_OperatorRulesOnItsPlatform` | Only a threshold of the platform Charter's adjudicators resolves a case — never a party, both parties, a witness, or a stranger; rulings are bound to their platform; the Registry API is pinned and `StateResolved` is set in exactly one place; a withdrawal is the complainant's alone and carries no finding. Out of scope, named: barring a rostered adjudicator from its own case is COV-operator-dispute-witnesses (instrument-bound) and is not enforced here |
-| **SUB-no-inbound-requirement** — a node contributes without open inbound ports or a static address (node side; the wire is bound in sohocloud-protocol) | `cmd/cloudy-agent` `TestInvariant_SUB_no_inbound_requirement_AgentNeverListens` | No file in the agent or any Cloudy package it imports opens or serves on a listening socket (Listen*, ListenAndServe*, FileListener, FilePacketConn, a networking package's Serve), and none dot-imports a networking package; the agent → coordinator loop lists, heartbeats, polls, runs, reports and declines over the reference HTTP+JSON wire, every call made by the node. **Residual:** a real NAT/CGNAT path is a Phase 2 multi-node test |
-| **L1** — each exchange moves two balances netting to zero | `internal/economy` `TestInvariant_L1_ZeroSumBalance` | Concurrent payers across two ledgers sharing one store; per-record netting; replay reproduces every balance |
-| **L2** — earned never bought, never redeemable for fiat | `internal/economy` `TestInvariant_L2_EarnedNeverBought` | The ledger API, record union, and every record field are pinned to allowlists; the ledger imports only the standard library and canon; no buy/redeem/cash-out/payout verb or route exists in the module, and no function both touches the fiat rail and builds a spend; at runtime escrow holds no credit and a balance rises only by a payer-signed spend |
-| **L3** — sovereign units, no conversion | `internal/economy` `TestInvariant_L3_SovereignUnits` | One key yields unlinkable accounts per platform; a spend signed for one platform never posts on, or re-points to, another, and a foreign spend in a store makes it refuse to open; platform identity lives in no governed field; no conversion, rate, peg, or bridge surface exists |
-| **L6** — no update-in-place, no delete; dismissal is annotation | `internal/record` `TestInvariant_L6_AppendOnly` (dismissal half: `internal/covenant` `TestAnswersCloseTheSymmetryBreach`) | A correction appends and leaves the corrected entry and all earlier proofs intact; an in-place rewrite done directly on storage fails consistency against a checkpoint taken before it; a module-wide source scan finds no update or delete verb on any append-only type — tracked by name (Store/Log/Ledger/Book) or by an "append-only" doc comment, with `market.Catalog` and `techtree.Tree` pinned so they cannot drop out of scope |
-| **L7** — commons holds hashes, types, timestamps, references only | `internal/record` `TestInvariant_L7_CommonsSchema` | Every commons type, field by field, admits only byte arrays, unsigned integers, `time.Time`, and `[]byte` fields named in an explicit allowlist of ed25519 keys and signatures — no string, map, interface, float, or unlisted `[]byte`; every allowlisted field, padded with a memo, fails verification against a passing unpadded control and never enters a log |
-| **L8** — full distribution carried; no scalar score anywhere | `internal/covenant` `TestInvariant_L8_NoScalarAggregation` | Two members with equal means and different shapes stay distinguishable; a module-wide source scan for score-named or float-returning exported functions, score-like JSON tags, and float fields in reputation packages |
-| **L9** — one uniform limit, set by the operator, never from reputation | `internal/economy` `TestInvariant_L9_OperatorSetUniformLimit` | Policy carries exactly one limit and nothing per-account; members and operator-held keys hit the same floor before and after a change; only the Genesis stewards' quorum moves it; the ledger cannot import the covenant and no function that sets the limit reads standing (residual named: a limit computed from standing in a separate helper is not seen by the per-function scan) |
+| **Persons never appear on the wire** | Long-term the coordinator models no persons: counterparties are front ends and nodes; wire identity is workload identity (SPIFFE NodeID) via `sohocloud-protocol`. A node an operator registers (`POST /operators/nodes`, migration 030) carries no person at all: no participant, hostname, country, region, or coordinates — the database's `nodes_exactly_one_owner` constraint refuses any of them on an operator-owned row, and the request body refuses any field but node ID, key, and algorithm | Protocol consumed at published tag; transitional person-surfaces labeled, not denied; `TestMigration030_ExactlyOneOwner`, `TestRegisterOperatorNode_PersonFreeAndKeyed`, `TestRegisterOperatorNode_BadInput_400` |
+| **Single participant identity** | One `participants` table (migration 011) — no provider/consumer split exists in the schema or code | Schema; grep for `providers`/`consumers` returns only the migration history |
+| **Fee legibility** | Fees exist only as coordinator-signed `FeeDeclaration` messages — authored, legible, contestable | Protocol `fees/` package + SPEC |
+| **Fiat stays fiat; credit stays home** | Settlement is pure fiat (Stripe Connect); no tokens, no wallets; strictly separate from any front end's member-issued credit | CLAUDE.md invariant; payment package touches Stripe only |
+| **No information asymmetry** | Pricing, metering, and earnings visible to all participants | Portal surfaces; metering tables |
+| **Placement legibility** | Compute preflight shares image validation and registry predicates with submission; portal checks the live registry over the private API; returns aggregate first-failure reasons, without node/owner identifiers; own nodes stay excluded | `TestMatchExplanationUsesPlacementFilters`, `TestMatchExplanationHidesOwnAndExcludedNodes`, `TestJobCheckRendersRealEligibilityWithoutIdentities`, `TestPreflightThroughInternalClient` |
+| **Governance surface separated** | Admin portal on a separate local-only port, never exposed publicly, not role-flags on the public portal | Deploy configuration |
+| **Provenance inbound = outbound** | AGPL-3.0; DCO (`Signed-off-by` per commit), no CLA | License; DCO workflow (see stand-ins: enforcement suspended as a named interim) |
 
 ## Stand-ins and open residuals
 
-- **Single-witness StandIn.** Every witnessed checkpoint today has fewer than two independent witnesses; the record layer computes and reports this label structurally. Live federation is the architecture's open problem 2 — the keystone build.
-- **Covenant trust gate not yet wired.** Covenant and economy are built on main and bound to registry tests (see above). The one open half is the covenant's "gates whether": no spend path yet consults a member's standing before admitting a trade on trust. "Never how much" is enforced; "whether" is a named gap, not a claim.
-- **Record domain-tag rename** (product naming) is pending and must land **before any durable persistence** — retagging after durable logs exist would be a rewrite.
-- **Named record residuals** (steganographic floor, timestamp covert channel, witness amnesia, liveness gap) are documented in the record package doc rather than pretended away.
-- **Contributor node — Executor seam built; runtime implementations pending.** `internal/contribute` fixes the node-contribution contract (Executor / ServiceExecutor / Registry / NodeContract) with two invariants enforced by tests: a scavenged node accepts only preemptible executors (owner-never-interrupted), and a Service workload requires pinned placement. `cmd/cloudy-agent` runs it end to end with a **real** Storage executor (opaque sealed shards + the `internal/storage` proof-of-possession) and **placeholder** Compute/Service executors. The **agent → coordinator loop is built** (`cmd/cloudy-agent/loop.go`, run with `-coordinator`): it lists the node, heartbeats, polls, runs accepted work through the seam, and reports or declines every assignment exactly once, all signed with the node's ed25519 key (`-node-key`, created mode 0600); assignments are verified against the coordinator's key (`-coordinator-key`) and a forged one is declined, never run; opt-out is enforced locally (SPEC §5.1); a scavenged node re-lists as offering nothing when its owner returns. Per [decision 0001](docs/decisions/0001-node-connects-through-its-frontend.md) the agent talks to its frontend: **the node relay is built** (`internal/noderelay`, served on cloudyd's `/v0` routes with `-orchestrator`). Each agent request carries a node request signature (fresh, never replayed, bound to the node the call names); only enrolled nodes are relayed; every node message is verified and forwarded unchanged under the frontend's operator credential, so its signature still verifies at the orchestrator; heartbeats reach the orchestrator at most once a minute per node and polls at most once every 30 seconds; each node is registered with the orchestrator through the operator (SoHoLINK `POST /operators/nodes`), which records it as this operator's node with no person attached and enrolls its key in the same step. A node is named by a random UUID the agent creates on its first run and keeps (`-node-id-file`); it names the machine and nothing else, and a node ID that is not a lowercase UUID is refused before it leaves Cloudy (`TestResolveNodeID`, `TestReadNodes`, `TestEnrollViaOrchestrator_StatusesAndIDCheck`). The direct SPIFFE route stays available. Requires SoHoLINK with operator registration (SoHoLINK PR #32, merged; main `b2d24a0` or later); against an older one, enrollment fails closed and cloudyd refuses to start with nodes listed. Nodes enrolled under SoHoLINK's older participant flow (`POST /nodes/pubkey`) are not converted: the orchestrator refuses them as owned by someone else, and they must be left out of `-nodes`. **Named gaps:** SoHoLINK gives operator-registered nodes no jobs yet (its slice 2), the remaining gap on this path; after an orchestrator restart a node stays offline there until its agent restarts (issue #41); one node that fails to register stops all of cloudyd at startup, consumer API included (issue #42); there is no node deregistration, and the agent's ID and key files live in the folder it starts from, so starting elsewhere strands the old registration (issue #43); on Windows the agent does not check its key file's access (ACL), only Unix permission bits are checked; cloudyd's enrolled nodes come from a file (`-nodes`) and live in memory, a stand-in for member-driven enrollment; with the roll-up, the orchestrator's view of a node can lag by up to one roll-up window. Storage has no opt-in flag in the pinned protocol (v0.1.0), so storage work is accepted or declined locally only. The heavy runtime port from the coordinator's transitional `internal/agent` — Docker executor, gopsutil hardware sampling, opt-out/allowlist/printers — lands *behind* the executor seam without changing the loop.
-- **Operator enrollment driver — built and live-verified.** `internal/enroll` + `cmd/cloudy-enroll` drive a coordinator's operator onboarding lifecycle end to end (apply → register the 7-key set → email verification → conformance suites A/B → automatic activation), reusing `internal/opcred` for key custody and for computing conformance answers through the real protocol canon. Suite C is graded coordinator-side and needs no operator response, so there is no suite-C step. The client is deliberately separate from `internal/coord`: enrollment is plain JSON on the coordinator's **portal** surface, not the `/v0` node-side wire. The out-of-band email code is supplied via an injected `CodeSource`. Verified against a live SoHoLINK coordinator — the enrolled operator reached `active` and its credential then authenticated on `/v0`.
+- **Transitional member surfaces.** The node agent, member portal, `participants` table, and installer are front-end-owned capabilities hosted here from the dual-role era, pending migration. They are labeled, kept working, and never described as the coordinator's long-term role.
+- **Coordinator federation is a design target, not built.** Witnessed checkpoints (the certificate-transparency model reserved in the record layer and the protocol's `anchor/` stub) are the named target for cross-coordinator non-equivocation. Until then, this is a single-coordinator deployment: the architecture's open problem 7 — sovereign compute buys mechanical, not economic, exit — applies in full and is named, not solved.
+- **Frontend-as-operator authentication — BUILT on the coordination wire.** The `/v0` node-side surface and node-pubkey enrollment now accept a 2-of-7 operator transmission (rotating seven-key set, `X-SohoCloud-Operator` header, per-`(operator,coordinator)` replay window) via an operator-or-SPIFFE selector: the header selects the operator path; its absence keeps the existing SPIFFE path for direct/satellite nodes. Node authenticity in both paths comes from each message's own ed25519 signature (verified against `node_protocol_keys`), so the operator-relay path adds no per-node SVID. On the operator path the adapter binds each message to the operator that registered the node (`nodes.operator_id`, migration 030): an operator can speak only for its own nodes, never another operator's and never a participant's. Check: `OperatorAuth`/`OperatorOrSPIFFE` unit tests; conformance harness Suite B; `TestAdapter_Bind_OperatorPath`; `TestV0_OperatorPath_EndToEnd` (listing, heartbeat and job poll relayed on the wire; another operator's credential refused). Residual: no operator has completed enrollment end-to-end yet (blocked on the 2FA mail transport), so the path is verified in test, not yet in production.
+- **Fiat settlement counterparty.** For operator-registered nodes this is answered by Cloudy decision 0002: the coordinator settles only with the front end, only for a transport fee, and pays no member — an operator-owned node never reaches the Stripe payout releaser (`EligiblePayouts` joins through `participants`; check `TestEligiblePayouts_SkipsOperatorNodes`). The transport fee itself is not built yet. Participant-owned nodes keep the transitional Stripe payout until they migrate; either way settlement stays fiat-side, never conflated with member credit.
+- **Operator-registered nodes get jobs only from their operator (slice 2).** An operator places a job on one of its own nodes with `POST /operators/jobs` (operator credential only; migration 031 records `jobs.operator_id`, and a job has at most one submitter). The buyer chose the producer, and so the node, in the operator's frontend, where prices live (Cloudy decisions 0002 and 0003): the route accepts no buyer and no price, the coordinator does no matching or pricing for it, makes no Stripe lookup, and writes no metering row when it completes. The image is checked against the allowlist and the node against the same placement checks the matcher uses. The shared matcher (`matchLocked`, behind `FindMatch` and the job preflight) still skips operator-registered nodes, so participant marketplace jobs never land on them. **Stand-ins:** compute workloads only (print needs the contributor-confirmation lifecycle, storage runs on leases); each assignment still carries the old contributor/platform fee split until the protocol fee-terms change (decision 0002). Check: `TestOperatorJob_EndToEnd` (listing, placement, poll and signed report on the wire; another operator, a participant's node, an oversized job and a print job refused), `TestCreateOperatorJob_OwnNodeOnly`, `TestCompleteJob_OperatorJobIsNotMetered`, `TestSubmitOperatorJob_*`, `TestNodeRegistry_FindMatch_SkipsOperatorNodes`.
+- **DCO enforcement is suspended as a named interim (2026-07-12).** The `dco.yml` workflow is disabled — not deleted — for the stack-establishment push, by decision of the steward. Per the architecture's provenance standard: the covenant itself never suspends (contributions still enter the AGPL commons inbound = outbound, Contributor Covenant unaffected); reinstatement is committed and is one action (`gh workflow enable DCO`); and the gap is honest — commits made during the window cannot be retroactively certified, so the window is kept short and its start and end are matters of record. Agent-authored commits continue to carry `Signed-off-by` throughout the window regardless.
 
 ## Dependency declaration
 
-Consumes `sohocloud-protocol` at a published version tag — nothing else from the stack. The member layers reference sealed exchanges by opaque leaf ID, by value, never by importing record types into other layers; conversion happens only at the composition root.
+Consumes `sohocloud-protocol` at a published version tag — the dependency leaf both this coordinator and the front ends share. Depends on no front end and no member-economy code; the member economy lives above this layer and must not migrate down into it.
 
 ## Product-specific notes (last, per the ordering rule)
 
-Cloudy ships as a standalone consumer product (its own member API and app surfaces, in review). SoHoLINK is the reference coordinator it speaks to; any conformant coordinator may replace it.
+Reference deployment at soholink.org; trust domain `spiffe://soholink.org`. Cloudy is the reference front end. Neither is privileged by the protocol.
 
-The public claim export (`GET /api/v1/claims/{id}/export`) returns the complete
-existing signed Technology Tree claim, including hashes, nonce, signature and
-an exact decimal-string nanosecond instant. It has no narrative fields and
-reads no Locker content. Bindings: `internal/consumerapi/claim_export.go` and
-`TestClaimExportVerifiesOfflineWithoutNarrative`, which reconstructs the
-artifact from the downloaded bytes, verifies its signature/ID and rejects
-signed-field tampering. The existing summary response remains unchanged.
-This proves signed authorship, not truth or independent witnessing; the
-Technology Tree remains its documented unwitnessed single-writer stand-in.
-See `docs/signed-claim-export.md` for the format and verification boundaries.
+The transitional member marketplace links to **Check my job** at
+`/consumer/job/check`. App hosting, batch compute, and AI inference can be
+checked against the current image allowlist and registered hardware. Country,
+CPU, RAM, GPU, disk, ownership exclusion, and resource opt-out checks are the
+same ones used by dispatch. Each excluded node is counted at its first failed
+check, so a reason count is not a separate census of all nodes failing that
+condition. Own nodes, explicitly excluded nodes, and operator-registered nodes
+(which receive no jobs yet; see stand-ins) are omitted entirely.
 
-Public hardware-offer browsing supports exact maker-key and signed accepted-rail
-filters, plus opt-in bounded append-order pages. Repeated rails match any selected
-rail; category and maker filters combine with that selection. Maker keys are
-the existing platform member keys. These are structural discovery controls:
-credit acceptance does not switch the economy out of escrow or authorize a
-credit spend. No narrative, scoring, promotion or settlement authority is added.
-Bindings: `internal/market/browse.go`, `internal/consumerapi/market_query.go`, and
-`TestMarketplaceBrowseFilters`, `TestMarketplaceBrowsePagesAcrossSalesAndAppends`,
-`TestMarketplaceBrowseRejectsMalformedFilters`,
-`TestMarketplaceBrowseLegacyAndEmptyCategory`, `TestMarketplaceBrowsePageBounds`,
-and `TestMarketplaceBrowseRejectsCursorFromPreviousInstance`. Continuation tokens
-bind append positions to the running instance's log ID; stale tokens return 400.
-Pages avoid full-log/category/sales-history copies, but sparse filters can scan
-the remaining catalogue. Existing unpaged reads remain unbounded; in-memory,
-single-writer and witnessing limitations remain unchanged. See
-`docs/marketplace-browse.md` for query syntax and compatibility limits.
+Preflight reads local coordinator state only: it does not schedule, reserve,
+create jobs, generate job tokens, touch payments, or record submitted demand.
+`TestJobPreflightIsReadOnlyAndRechecksAvailability` exercises it with no DB,
+token secret, or scheduler. Confirmation uses `SubmitJob` again, so a preview
+cannot bypass a later opt-out or image change. All new portal routes require
+the existing member session. The coordinator houses the blocker-description
+catalog, which the transitional frontend portal alone displays. These sentences
+are presentation text, never shared protocol fields. No person fields or preview
+messages are added to the shared protocol.
+
+**Limits:** previews that cannot be placed are not counted as rejections in demand sounding.
+The existing submission path uses `SLAStandard` (one node).
+Readiness reports advertised eligibility, not free-resource reservation or
+runtime success. Heartbeats and opt-out synchronization can lag; the agent's
+local gates remain authoritative. Pricing, credit, reputation, and governance
+rules are unchanged. These behavioral tests are not new Janus registry bindings
+and do not certify whole-stack conformance.
+
+### Check my job examples
+
+The availability check shows the checked image and resource requirements before
+confirmation. Confirmation submits that checked snapshot, even if the editable
+check form has since changed. SubmitJob validates current availability again.
+After a submission error, check the dashboard before trying again; an error may
+leave the outcome unknown. Preflight requests stop when the portal request is
+cancelled. Disk demand telemetry saturates at the maximum signed 64-bit MB value
+instead of wrapping for unusually large accepted disk inputs.
+
+These local examples use sample nodes; no worker executed the job.
+
+![Compute job availability check](docs/screenshots/compute-preflight.png)
+
+![Scheduled job after confirmation](docs/screenshots/compute-job-submitted.png)
