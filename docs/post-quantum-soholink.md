@@ -5,19 +5,33 @@ assignments from the configured coordinator. Operator and coordinator signing
 can be upgraded separately. Ed25519 remains the default for both settings
 until the operator changes them.
 
-The review branch pins the tested protocol fork commit from
+Keep this change in draft until the published upstream tag that contains #22
+is available. The review branch uses a temporary fork pin from
 [sohocloud-protocol #22](https://github.com/NTARI-RAND/sohocloud-protocol/pull/22).
-Replace the fork pin with the approved upstream module version before merging
-or deploying. Build both projects with Go 1.27 or later. Review the downstream
-[SoHoLINK rollout](https://github.com/NTARI-RAND/SoHoLINK/pull/38) before switching
-live signing.
+The [response-framing migration](https://github.com/NTARI-RAND/Cloudy/pull/37)
+must land first. Then require the published tag, remove the fork replacement,
+and rerun the build and tests with the workspace disabled. Build both projects
+with Go 1.27 or later.
+
+The newer protocol includes the signed wire format change from v0.2.0.
+Cloudy built against it cannot interoperate with SoHoLINK on protocol v0.1.0,
+even with Ed25519. Coordinate the merge and deployment with
+[SoHoLINK #38](https://github.com/NTARI-RAND/SoHoLINK/pull/38). Deploy the
+compatible coordinator, Cloudy relay and agent together before switching live
+signing.
 
 ## Operator credentials
 
 For a new operator, pass `-key-algorithm ml-dsa-65` to `cloudy-enroll` and use
 `-gen-keys` to create seven fresh seeds in a restricted directory. For an
-existing operator, use the current Ed25519 directory to sign the upgrade and
-a separate directory for the replacement keys:
+existing operator, stop every running `cloudyd` instance using that operator
+credential before starting the upgrade. Enrollment and the relay share the
+same operator replay window at SoHoLINK. Enrollment starts with a new
+sequence number, so requests from an already-running relay can be rejected
+even before key activation.
+
+Use the current Ed25519 directory to sign the upgrade and a separate
+directory for the replacement keys:
 
 ```sh
 cloudy-enroll -portal "$PORTAL_URL" -slug "$OPERATOR_ID" \
@@ -25,12 +39,13 @@ cloudy-enroll -portal "$PORTAL_URL" -slug "$OPERATOR_ID" \
   -keys "$MLDSA65_KEYS" -key-algorithm ml-dsa-65 -gen-keys
 ```
 
-After SoHoLINK confirms activation, point `cloudyd` at the replacement
-directory with `-operator-keys "$MLDSA65_KEYS" -operator-key-algorithm ml-dsa-65`.
-Coordinate the change together to minimize interruption. If a failed
-attempt already generated the replacement seeds, keep that directory and
-omit `-gen-keys` on retry. If the response is lost during activation,
-verify which suite is active before retrying or starting the relay.
+After SoHoLINK confirms ML-DSA-65 activation, restart `cloudyd` with
+`-operator-keys "$MLDSA65_KEYS" -operator-key-algorithm ml-dsa-65`.
+Keep the relay stopped if activation is unclear. Confirm which suite is
+active before retrying or resuming service. If Ed25519 is still active, restart
+with the old keys only if you are deferring the upgrade. If a failed attempt
+already generated the replacement seeds, keep that directory and omit
+`-gen-keys` on retry.
 
 Both suites use 32-byte seeds. Select the suite explicitly when loading a
 directory and never reuse the old seeds as the replacements. Cloudy refuses
