@@ -1,6 +1,7 @@
 # 0003 — Pricing detail: margin, storage, and exact measurement
 
 - **Status:** Accepted, 2026-12-07, as a bootstrap act (bylaws §16.1)
+- **Amended:** 2026-12-11 (#51): compute counted in milliseconds; margin may be negative, down to −100%; usage rounding named.
 - **Decided by:** Jodson Graves (President) and Calvin Secrest (Vice President), NTARI, for the founder board, which exercises the powers of the membership during bootstrap (§16.1)
 - **Amends:** [0002](0002-pricing-fees-and-member-privacy.md), section "How work is priced". Everything else in 0002 stands.
 - **Applies to:** Cloudy (and every frontend), SoHoLINK (and every orchestrator), sohocloud-protocol's fee terms
@@ -14,7 +15,7 @@ Decision 0002 priced work as the producer's electricity rate × the computer's p
 
 ### The producer sets a margin
 
-Every price is the producer's power cost plus a **margin**: a percentage of that power cost, chosen by the producer. A margin of 0% sells at cost.
+Every price is the producer's power cost plus a **margin**: a percentage of that power cost, chosen by the producer. A margin of 0% sells at cost. The margin may be negative: a producer may sell below cost. It cannot be lower than −100%, which is free.
 
 Like the rate and the power draw, the margin is stated by the producer and not checked. Buyers see it before they buy and can go elsewhere; the covenant answers a producer who misstates (0002, "How work is priced").
 
@@ -39,9 +40,11 @@ Example: a drive that draws 5 watts and holds 1 TB stores 100 GB for a member, s
 
 Small amounts must add up correctly, not round to zero:
 
-- **Usage is counted in whole numbers at fine grain:** compute in seconds of run time; storage in bytes held × seconds held. Storage can be shown to people in KB, MB or GB, but is measured in bytes.
+- **Usage is counted in whole numbers at fine grain:**
+  - **Compute** in milliseconds of run time, so a 0.4-second job counts as 400 ms. Any fraction of a millisecond rounds up to the next whole millisecond.
+  - **Storage** in bytes of space used (the size rounded up to the block, as above) × seconds held. Time held rounds up to the next whole second, the same way space rounds up to a block. Storage can be shown to people in KB, MB or GB, but is measured in bytes.
 - **Usage is added up exactly**, and turned into money only when payment happens (when a trade settles).
-- **Rounding happens once, at payment**, to the smallest unit of the settlement (for escrow in dollars, the cent). Nothing is rounded before that.
+- **Money is rounded once, at payment**, to the smallest unit of the settlement (for escrow in dollars, the cent). No money amount is rounded before that; the only rounding before payment is the usage rounding named above (space to the block, compute time to the millisecond, storage time to the second).
 
 ### Regional rates
 
@@ -50,7 +53,7 @@ NTARI collects published regional electricity rates (for example the LG&E and KU
 ## Consequences
 
 - **sohocloud-protocol:** the fee-terms change named in 0002 ("SPEC first, then a version bump") is approved to start (President, 2026-12-07). The protocol keeps member-economy terms out of the wire, so that change decides separately which, if any, of these price inputs travel on it. Prices between members are settled by their frontend either way (0002).
-- **SoHoLINK:** jobs on operator-registered computers (slice 2) meter run time in seconds and storage in byte-seconds. It still holds no member money (0002).
+- **SoHoLINK:** jobs on operator-registered computers (slice 2) meter run time in milliseconds and storage in byte-seconds. It still holds no member money (0002).
 - **Cloudy:** shows each producer's stated rate, power draw and margin before a buyer commits; adds up usage exactly and settles each trade itself, rounding only at payment.
 
 ## Not decided
