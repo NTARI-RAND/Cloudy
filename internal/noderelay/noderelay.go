@@ -86,6 +86,12 @@ type Relay struct {
 	// operator-authenticated, no person attached).
 	EnrollUpstream func(ctx context.Context, node identity.NodeID, pub ed25519.PublicKey) error
 
+	// OnReport, when set, receives each job report after the relay has
+	// verified its signature and the orchestrator has accepted it — the point
+	// where the frontend settles a paid job (internal/paidjobs). It runs after
+	// the report is already accepted upstream, so it cannot block or undo it.
+	OnReport func(ctx context.Context, rep employment.JobReport)
+
 	mu    sync.Mutex
 	nodes map[identity.NodeID]*nodeState
 }
@@ -288,6 +294,9 @@ func (r *Relay) ReportJob(ctx context.Context, rep employment.JobReport) error {
 		return err
 	}
 	r.settle(st, rep.JobID)
+	if r.OnReport != nil {
+		r.OnReport(ctx, rep)
+	}
 	return nil
 }
 
