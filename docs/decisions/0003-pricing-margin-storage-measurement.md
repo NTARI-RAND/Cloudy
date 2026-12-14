@@ -53,7 +53,7 @@ NTARI collects published regional electricity rates (for example the LG&E and KU
 ## Consequences
 
 - **sohocloud-protocol:** the fee-terms change named in 0002 ("SPEC first, then a version bump") is approved to start (President, 2026-12-07). The protocol keeps member-economy terms out of the wire, so that change decides separately which, if any, of these price inputs travel on it. Prices between members are settled by their frontend either way (0002).
-- **SoHoLINK:** jobs on operator-registered computers (slice 2) meter run time in milliseconds and storage in byte-seconds. It still holds no member money (0002).
+- **SoHoLINK:** places jobs on operator-registered computers (slice 2) and records no usage or money for them. Cloudy measures run time in milliseconds from the computer's signed report, which its relay forwards, and storage in byte-seconds. SoHoLINK still holds no member money (0002).
 - **Cloudy:** shows each producer's stated rate, power draw and margin before a buyer commits; adds up usage exactly and settles each trade itself, rounding only at payment.
 
 ## Not decided
