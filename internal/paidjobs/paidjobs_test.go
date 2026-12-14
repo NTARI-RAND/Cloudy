@@ -258,3 +258,27 @@ func TestPlaceViaOrchestrator(t *testing.T) {
 		t.Error("409 treated as placed")
 	}
 }
+
+// A declined job returns the whole hold; a decline from another computer
+// changes nothing, and a later report for the closed job is ignored.
+func TestPaidJob_DeclineRefunds(t *testing.T) {
+	b, esc, _ := setup(t)
+	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	wrong := employment.Decline{JobID: j.JobID, NodeID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", Reason: "capacity"}
+	if err := b.OnDecline(context.Background(), wrong); !errors.Is(err, ErrWrongNode) {
+		t.Errorf("decline from another computer = %v", err)
+	}
+	if err := b.OnDecline(context.Background(), employment.Decline{JobID: j.JobID, NodeID: identity.NodeID(node), Reason: "capacity"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := b.Job(j.JobID)
+	if got.State != StateRefunded {
+		t.Errorf("state = %s", got.State)
+	}
+	ratEq(t, "buyer", esc.Balance("buyer"), "1")
+	_ = b.OnReport(context.Background(), report(j.JobID, time.Hour, 0))
+	ratEq(t, "producer after a late report", esc.Balance("producer"), "0")
+	if !esc.Conserved() {
+		t.Error("money not conserved")
+	}
+}

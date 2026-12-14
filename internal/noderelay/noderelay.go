@@ -92,6 +92,11 @@ type Relay struct {
 	// the report is already accepted upstream, so it cannot block or undo it.
 	OnReport func(ctx context.Context, rep employment.JobReport)
 
+	// OnDecline, when set, receives each decline after it verified and the
+	// orchestrator accepted it, so the frontend can release a paid job's hold
+	// (the orchestrator fails a declined operator job; it is never moved).
+	OnDecline func(ctx context.Context, d employment.Decline)
+
 	mu    sync.Mutex
 	nodes map[identity.NodeID]*nodeState
 }
@@ -276,6 +281,9 @@ func (r *Relay) Decline(ctx context.Context, d employment.Decline) error {
 		return err
 	}
 	r.settle(st, d.JobID)
+	if r.OnDecline != nil {
+		r.OnDecline(ctx, d)
+	}
 	return nil
 }
 

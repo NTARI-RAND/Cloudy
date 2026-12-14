@@ -16,7 +16,9 @@
 // producer's statement, unchecked by design (decision 0002).
 //
 // Named policy for the pilot, open to change: a job that fails (non-zero exit)
-// is not charged; the whole hold goes back to the buyer.
+// is not charged; the whole hold goes back to the buyer. A job the computer
+// declines is also returned in full: the coordinator fails a declined operator
+// job instead of moving it, so the buyer can choose again (OnDecline).
 //
 // Money here is the escrow package's test money (see its STAND-IN note). The
 // package never touches member credit.
@@ -85,7 +87,7 @@ type State string
 const (
 	StatePlaced   State = "placed"   // held and running or waiting to run
 	StateSettled  State = "settled"  // reported; producer paid, rest returned
-	StateRefunded State = "refunded" // failed; whole hold returned to the buyer
+	StateRefunded State = "refunded" // failed or declined; whole hold returned to the buyer
 )
 
 // Job is one paid job and what it cost.
@@ -255,6 +257,28 @@ func (b *Service) OnReport(_ context.Context, rep employment.JobReport) error {
 		return err
 	}
 	j.State, j.Millis, j.Owed, j.Paid, j.Returned = StateSettled, ms, owed, paid, returned
+	return nil
+}
+
+// OnDecline returns a paid job's whole hold when its computer declines it,
+// after the relay verified the decline and the coordinator accepted it. It has
+// the relay's decline-hook shape. Unknown or already-closed jobs are ignored;
+// a decline from the wrong computer is refused and changes nothing.
+func (b *Service) OnDecline(_ context.Context, d employment.Decline) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	j, ok := b.jobs[d.JobID]
+	if !ok || j.State != StatePlaced {
+		return nil
+	}
+	if string(d.NodeID) != j.NodeID {
+		return ErrWrongNode
+	}
+	returned, err := b.escrow.Cancel(j.OrderID)
+	if err != nil {
+		return err
+	}
+	j.State, j.Paid, j.Returned, j.Owed = StateRefunded, new(big.Rat), returned, new(big.Rat)
 	return nil
 }
 
