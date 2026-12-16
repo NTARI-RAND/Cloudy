@@ -22,7 +22,7 @@ func TestOnReport_AfterVerifiedAcceptedReportsOnly(t *testing.T) {
 	orch := newOrchestrator(t)
 	orch.keys[node] = pub
 	var got []string
-	r := &Relay{Upstream: orch, OnReport: func(_ context.Context, rep employment.JobReport) { got = append(got, rep.JobID) }}
+	r := &Relay{Upstream: orch, OnReport: func(_ context.Context, obs ObservedReport) { got = append(got, obs.Report.JobID) }}
 	ctx := context.Background()
 	if err := r.Enroll(ctx, node, pub); err != nil {
 		t.Fatal(err)
@@ -77,5 +77,39 @@ func TestOnDecline_AfterVerifiedAcceptedDeclinesOnly(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "j-1" {
 		t.Errorf("hook calls = %v; want one for j-1", got)
+	}
+}
+
+// With the report, the relay passes when it first handed the job to the node
+// and when the report arrived, by its own clock.
+func TestOnReport_CarriesRelayTimes(t *testing.T) {
+	const node identity.NodeID = "3f2b8c1e-6a4d-4b7e-9c1f-0a2b3c4d5e6f"
+	pub, priv := key(t)
+	orch := newOrchestrator(t)
+	orch.keys[node] = pub
+	orch.queue[node] = []employment.Assignment{{JobID: "j-1", NodeID: node}}
+	clock := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	var got ObservedReport
+	r := &Relay{Upstream: orch, Now: func() time.Time { return clock }, OnReport: func(_ context.Context, obs ObservedReport) { got = obs }}
+	ctx := context.Background()
+	if err := r.Enroll(ctx, node, pub); err != nil {
+		t.Fatal(err)
+	}
+	handed := clock
+	if _, err := r.PollJobs(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	if _, err := r.PollJobs(ctx, node); err != nil { // a second hand-off keeps the first time
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Hour)
+	rep := employment.JobReport{JobID: "j-1", NodeID: node, StartedAt: handed.Add(-time.Hour), FinishedAt: clock}
+	rep.Sign(priv)
+	if err := r.ReportJob(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	if !got.FirstHanded.Equal(handed) || !got.Received.Equal(clock) {
+		t.Errorf("observed = handed %v, received %v; want %v, %v", got.FirstHanded, got.Received, handed, clock)
 	}
 }
