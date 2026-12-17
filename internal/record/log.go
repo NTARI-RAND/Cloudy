@@ -152,6 +152,12 @@ func (l *Log) Append(e Entry) (uint64, error) {
 	return seq, nil
 }
 
+// Size returns the number of entries in the log. Use it when only the count
+// is needed: Checkpoint also computes the Merkle head over every leaf.
+func (l *Log) Size() uint64 {
+	return uint64(len(l.leafs))
+}
+
 // Checkpoint returns the unsigned checkpoint over the current tree head at
 // UTC instant at; the operator seals it with Checkpoint.Sign. Sizes are
 // monotonic because the log only appends. The head of an empty log is the
