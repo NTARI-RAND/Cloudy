@@ -168,3 +168,26 @@ func BenchmarkBuildsOnInsertionCheck(b *testing.B) {
 		}
 	}
 }
+
+func TestBuildsOnDiamondRejectsThreeHopCycle(t *testing.T) {
+	tree, ids, key := buildsOnFixture(t, 7)
+	add := func(from, to int) error {
+		_, err := tree.AddReference(buildsOnReference(t, key, RefBuildsOn, ids[from], ids[to]))
+		return err
+	}
+	for _, edge := range [][2]int{{0, 1}, {0, 2}, {1, 3}, {2, 3}, {3, 4}, {5, 6}} {
+		if err := add(edge[0], edge[1]); err != nil {
+			t.Fatalf("acyclic edge %v failed: %v", edge, err)
+		}
+	}
+	head := tree.Head()
+	if err := add(4, 0); !errors.Is(err, ErrBuildsOnCycle) {
+		t.Fatalf("edge closing both three-hop paths: got %v, want ErrBuildsOnCycle", err)
+	}
+	if tree.Head() != head {
+		t.Fatal("rejected edge changed the log head")
+	}
+	if err := add(6, 3); err != nil {
+		t.Fatalf("edge connecting separate components: %v", err)
+	}
+}

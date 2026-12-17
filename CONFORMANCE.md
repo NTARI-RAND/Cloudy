@@ -70,27 +70,30 @@ Cloudy ships as a standalone consumer product (its own member API and app surfac
 The public claim export (`GET /api/v1/claims/{id}/export`) returns the complete
 existing signed Technology Tree claim, including hashes, nonce, signature and
 an exact decimal-string nanosecond instant. It has no narrative fields and
-reads no Locker content. Bindings: `internal/consumerapi/claim_export.go` and
-`TestClaimExportVerifiesOfflineWithoutNarrative`, which reconstructs the
-artifact from the downloaded bytes, verifies its signature/ID and rejects
-signed-field tampering. The existing summary response remains unchanged.
+reads no Locker content. The three unsalted hashes can reveal repeated or
+guessed narratives, including after local erasure. Keep personal data out of
+committed narratives. `TestClaimExportVerifiesOfflineWithoutNarrative` reconstructs
+the download and checks its signature and ID. Its tamper cases exercise
+`techtree.Claim.Verify` against changes to that reconstructed claim.
+`TestClaimExportRejectsMalformedOrMissingIDs` checks the request boundary.
+The existing summary response remains unchanged.
 This proves signed authorship, not truth or independent witnessing; the
 Technology Tree remains its documented unwitnessed single-writer stand-in.
 See `docs/signed-claim-export.md` for the format and verification boundaries.
 
-Public hardware-offer browsing supports exact maker-key and signed accepted-rail
-filters, plus opt-in bounded append-order pages. Repeated rails match any selected
-rail; category and maker filters combine with that selection. Maker keys are
+Public hardware-offer browsing returns bounded append-order pages by default.
+Maker and accepted-rail filters can span categories. When supplied, a category
+narrows those results. Repeated rails match any selected rail. Maker keys are
 the existing platform member keys. These are structural discovery controls:
 credit acceptance does not switch the economy out of escrow or authorize a
 credit spend. No narrative, scoring, promotion or settlement authority is added.
 Bindings: `internal/market/browse.go`, `internal/consumerapi/market_query.go`, and
 `TestMarketplaceBrowseFilters`, `TestMarketplaceBrowsePagesAcrossSalesAndAppends`,
-`TestMarketplaceBrowseRejectsMalformedFilters`,
+`TestMarketplaceBrowseRejectsMalformedFilters`, `TestMarketplaceBrowseSummaryFields`,
 `TestMarketplaceBrowseLegacyAndEmptyCategory`, `TestMarketplaceBrowsePageBounds`,
-and `TestMarketplaceBrowseRejectsCursorFromPreviousInstance`. Continuation tokens
-bind append positions to the running instance's log ID; stale tokens return 400.
-Pages avoid full-log/category/sales-history copies, but sparse filters can scan
-the remaining catalogue. Existing unpaged reads remain unbounded; in-memory,
-single-writer and witnessing limitations remain unchanged. See
-`docs/marketplace-browse.md` for query syntax and compatibility limits.
+`TestMarketplaceBrowseRejectsCursorFromPreviousInstance`, and
+`TestMarketplaceBrowseRejectsMalformedInstanceCursor`. Continuation tokens bind
+append positions to the running instance's log ID. Stale tokens return 400.
+Pages avoid full-log/category/sales-history copies. Sparse filters can still scan
+the remaining catalogue. See `docs/marketplace-browse.md` for query syntax and
+compatibility limits.

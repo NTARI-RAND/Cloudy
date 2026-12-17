@@ -10,6 +10,9 @@
 // witness countersignatures, everything below is SELF-ATTESTED BY THE
 // OPERATOR and the output says so on every run — dispositions made on such
 // evidence must name it (bylaws §2.7 discipline).
+//
+// Exit status 1 means the lifecycle checkpoint was unreadable. Status 2
+// indicates invalid flags. Status 3 means one or more claim reads failed.
 package main
 
 import (
@@ -81,10 +84,11 @@ func main() {
 	var failed int
 	var dwells []time.Duration
 	states := map[string]int{}
-	start := 0
+	readable := 0
 	seen := make(map[string]struct{})
 	for _, id := range splitComma(*claims) {
 		if _, duplicate := seen[id]; duplicate {
+			fmt.Fprintf(os.Stderr, "govread: skipping duplicate claim ID %s\n", short(id))
 			continue
 		}
 		seen[id] = struct{}{}
@@ -101,9 +105,14 @@ func main() {
 			dwells = append(dwells, time.Since(filed))
 		}
 		fmt.Printf("claim %s: state=%s filed=%s transitions=%d\n", short(id), c.State, c.FiledAt, len(c.Transitions))
-		start++
+		readable++
 	}
 
+	if failed > 0 {
+		warning := fmt.Sprintf("govread: incomplete claim read: %d requested, %d readable, %d failed", readable+failed, readable, failed)
+		fmt.Println(warning)
+		fmt.Fprintln(os.Stderr, warning)
+	}
 	fmt.Printf("\nstate counts: %v\n", states)
 	if len(dwells) > 0 {
 		sort.Slice(dwells, func(i, j int) bool { return dwells[i] < dwells[j] })
@@ -119,9 +128,7 @@ func main() {
 	fmt.Println("the contested federation, not to this tool or its operator.")
 
 	if failed > 0 {
-		readable := start
-		fmt.Fprintf(os.Stderr, "govread: incomplete claim read: %d requested, %d readable, %d failed\n", readable+failed, readable, failed)
-		os.Exit(1)
+		os.Exit(3)
 	}
 }
 
