@@ -141,6 +141,8 @@ func fileCodeSource(path string, wait time.Duration, out io.Writer) enroll.CodeS
 				if code := strings.TrimSpace(string(b)); code != "" {
 					return code, nil
 				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("read verification code file: %w", err)
 			}
 			select {
 			case <-ctx.Done():
