@@ -3,6 +3,7 @@ package opcred
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 
 	"github.com/NTARI-RAND/sohocloud-protocol/operator"
 )
@@ -39,6 +40,9 @@ type transmissionWire struct {
 // decodeOperatorHeader. Cloudy only ever encodes (it authenticates AS the
 // operator); the coordinator decodes and verifies.
 func EncodeOperatorHeader(tx operator.OperatorTransmission) string {
+	if tx.Algo == operator.AlgoMLDSA65 {
+		tx.Sig0, tx.Sig1 = nil, nil
+	}
 	w := transmissionWire{
 		OperatorID: tx.OperatorID,
 		TsUnixNano: tx.TsUnixNano,
@@ -52,4 +56,17 @@ func EncodeOperatorHeader(tx operator.OperatorTransmission) string {
 	}
 	b, _ := json.Marshal(w) //nolint:errcheck // transmissionWire has no unmarshalable fields
 	return base64.StdEncoding.EncodeToString(b)
+}
+
+// SetOperatorHeaders writes the registered suite's credential for SoHoLINK.
+func SetOperatorHeaders(header http.Header, tx operator.OperatorTransmission) {
+	const sig0 = "X-SohoCloud-Operator-Signature-0"
+	const sig1 = "X-SohoCloud-Operator-Signature-1"
+	header.Del(sig0)
+	header.Del(sig1)
+	if tx.Algo == operator.AlgoMLDSA65 {
+		header.Set(sig0, base64.StdEncoding.EncodeToString(tx.Sig0))
+		header.Set(sig1, base64.StdEncoding.EncodeToString(tx.Sig1))
+	}
+	header.Set(OperatorHeaderName, EncodeOperatorHeader(tx))
 }

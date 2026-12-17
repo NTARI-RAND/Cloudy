@@ -34,22 +34,23 @@ import (
 // against the coordinator's key when one is configured; an assignment that
 // does not verify is declined, never run.
 type Loop struct {
-	Agent       *Agent
-	Coord       coordinator.Coordinator
-	Node        identity.NodeID
-	Key         ed25519.PrivateKey
-	CoordKey    ed25519.PublicKey // nil: assignments are not verified (logged once)
-	Class       listing.ComputeClass
-	Capacity    listing.Capacity
-	Heartbeat   time.Duration
-	Poll        time.Duration
-	Now         func() time.Time
-	Log         *slog.Logger
-	mu          sync.Mutex
-	seq         uint64
-	listed      string          // capabilities in the last accepted listing
-	handled     map[string]bool // job IDs already reported or declined
-	warnedNoKey bool
+	Agent           *Agent
+	Coord           coordinator.Coordinator
+	Node            identity.NodeID
+	Key             ed25519.PrivateKey
+	CoordMLDSA65Key []byte
+	CoordKey        ed25519.PublicKey // nil: assignments are not verified (logged once)
+	Class           listing.ComputeClass
+	Capacity        listing.Capacity
+	Heartbeat       time.Duration
+	Poll            time.Duration
+	Now             func() time.Time
+	Log             *slog.Logger
+	mu              sync.Mutex
+	seq             uint64
+	listed          string          // capabilities in the last accepted listing
+	handled         map[string]bool // job IDs already reported or declined
+	warnedNoKey     bool
 }
 
 func (l *Loop) now() time.Time {
@@ -177,7 +178,11 @@ func (l *Loop) settle(ctx context.Context, a employment.Assignment) error {
 	if a.NodeID != l.Node {
 		return l.decline(ctx, a, employment.DeclineLocalPolicy, "assignment names another node")
 	}
-	if l.CoordKey == nil {
+	if l.CoordMLDSA65Key != nil {
+		if !a.VerifyMLDSA65(l.CoordMLDSA65Key) {
+			return l.decline(ctx, a, employment.DeclineLocalPolicy, "assignment signature does not verify")
+		}
+	} else if l.CoordKey == nil {
 		if !l.warnedNoKey {
 			l.log().Warn("no coordinator key configured: assignments are not verified")
 			l.warnedNoKey = true
