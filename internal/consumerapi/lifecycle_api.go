@@ -106,7 +106,7 @@ func (s *Server) handleDropsConsistency(w http.ResponseWriter, r *http.Request) 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		proof, err := s.opLog.ProveConsistency(from)
-		return proof, s.opLog.Checkpoint(time.Now().UTC()).Size, err
+		return proof, s.opLog.Size(), err
 	})
 }
 
@@ -116,7 +116,7 @@ func (s *Server) handleLifecycleConsistency(w http.ResponseWriter, r *http.Reque
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		proof, err := s.lifeLog.ProveConsistency(from)
-		return proof, s.lifeLog.Checkpoint(time.Now().UTC()).Size, err
+		return proof, s.lifeLog.Size(), err
 	})
 }
 
