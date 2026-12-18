@@ -46,7 +46,7 @@ func (c *Catalog) browse(q ListingQuery) ListingPage {
 		if q.Limit > 0 && len(page.IDs) == q.Limit {
 			return page
 		}
-		page.IDs = append(page.IDs, l.ID())
+		page.IDs = append(page.IDs, c.logIDs[pos])
 		page.Next = pos + 1
 	}
 	page.Next = 0
