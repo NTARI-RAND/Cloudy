@@ -83,7 +83,8 @@ type nodeState struct {
 // ObservedReport is a verified, accepted job report plus what the relay saw
 // with its own clock: when it first handed the job to the node (zero if this
 // relay did not, e.g. after a restart), and when the report arrived. A node
-// signs its own start and finish times; these two bound them.
+// signs its own start and finish times; the time between these two is the
+// run length Cloudy saw, which caps the length the node states.
 type ObservedReport struct {
 	Report      employment.JobReport
 	FirstHanded time.Time
@@ -114,6 +115,14 @@ type Relay struct {
 	// orchestrator accepted it, so the frontend can release a paid job's hold
 	// (the orchestrator fails a declined operator job; it is never moved).
 	OnDecline func(ctx context.Context, d employment.Decline)
+
+	// OnHandOff, when set, is asked before each assignment is handed to its
+	// node, with the relay's clock. Returning false keeps the assignment from
+	// the node, on this poll and every later one it is asked about. The
+	// frontend uses it to record when a paid job reached its computer, and to
+	// make a job it has canceled impossible to hand out even if the
+	// orchestrator still offers it. It must not call back into the relay.
+	OnHandOff func(node identity.NodeID, jobID string, at time.Time) bool
 
 	mu    sync.Mutex
 	nodes map[identity.NodeID]*nodeState
@@ -282,15 +291,28 @@ func (r *Relay) PollJobs(ctx context.Context, id identity.NodeID) ([]employment.
 	}
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]employment.Assignment, 0, len(st.jobs))
-	now := r.now()
+	candidates := make([]employment.Assignment, 0, len(st.jobs))
 	for _, a := range st.jobs {
 		if !st.settled[a.JobID] {
+			candidates = append(candidates, a)
+		}
+	}
+	r.mu.Unlock()
+
+	// The frontend's check runs outside the relay's lock: it takes its own.
+	now := r.now()
+	out := candidates[:0]
+	for _, a := range candidates {
+		if r.OnHandOff == nil || r.OnHandOff(id, a.JobID, now) {
 			out = append(out, a)
-			if _, seen := st.handedAt[a.JobID]; !seen {
-				st.handedAt[a.JobID] = now
-			}
+		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range out {
+		if _, seen := st.handedAt[a.JobID]; !seen {
+			st.handedAt[a.JobID] = now
 		}
 	}
 	return out, nil

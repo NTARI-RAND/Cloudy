@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NTARI-RAND/sohocloud-protocol/coordinator"
 	"github.com/NTARI-RAND/sohocloud-protocol/employment"
 	"github.com/NTARI-RAND/sohocloud-protocol/identity"
 
@@ -92,8 +93,8 @@ func order(maxRun time.Duration) Order {
 		ContainerImage: "img@sha256:00", CPUCores: 1, RAMMB: 512}}
 }
 
-// observed builds a report the relay saw: handed out at handed, run from
-// start for run, arriving at received.
+// observed builds a report the relay saw: handed out at handed (as the relay
+// records it), stated to run from start for run, arriving at received.
 func observed(jobID string, start time.Time, run time.Duration, exit int, handed, received time.Time) noderelay.ObservedReport {
 	return noderelay.ObservedReport{
 		Report:      employment.JobReport{JobID: jobID, NodeID: identity.NodeID(node), ExitCode: exit, StartedAt: start, FinishedAt: start.Add(run)},
@@ -101,8 +102,16 @@ func observed(jobID string, start time.Time, run time.Duration, exit int, handed
 	}
 }
 
-// The whole flow: hold the maximum, run 30 minutes of a 1-hour maximum, pay
-// the producer exactly half and return the rest.
+// handOff hands a job to its computer at the given time, as the relay does.
+func handOff(t *testing.T, b *Service, jobID string, at time.Time) {
+	t.Helper()
+	if !b.ClaimHandOff(node, jobID, at) {
+		t.Fatalf("hand-off of %s refused", jobID)
+	}
+}
+
+// The whole flow: hold the maximum, hand the job out, run 30 minutes of a
+// 1-hour maximum, pay the producer exactly half and return the rest.
 func TestPaidJob_HoldRunSettle(t *testing.T) {
 	b, esc, fp, c := setup(t)
 	j, err := b.PlaceOrder(context.Background(), order(time.Hour))
@@ -115,9 +124,10 @@ func TestPaidJob_HoldRunSettle(t *testing.T) {
 		t.Errorf("placed = %v %+v", fp.ids, fp.reqs)
 	}
 
-	start := c.at(time.Minute)
+	handed := c.at(time.Minute)
+	handOff(t, b, j.JobID, handed)
 	c.add(time.Hour)
-	if err := b.OnReport(context.Background(), observed(j.JobID, start, 30*time.Minute, 0, start, c.now())); err != nil {
+	if err := b.OnReport(context.Background(), observed(j.JobID, handed, 30*time.Minute, 0, handed, handed.Add(30*time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := b.Job(j.JobID)
@@ -131,40 +141,55 @@ func TestPaidJob_HoldRunSettle(t *testing.T) {
 		t.Error("money not conserved")
 	}
 	// A repeated report changes nothing.
-	_ = b.OnReport(context.Background(), observed(j.JobID, start, 30*time.Minute, 0, start, c.now()))
+	_ = b.OnReport(context.Background(), observed(j.JobID, handed, 30*time.Minute, 0, handed, handed.Add(30*time.Minute)))
 	ratEq(t, "producer after repeat", esc.Balance("producer"), "0.0003")
 }
 
-// A computer cannot collect for time it did not run: a start before the
-// relay handed out the job, or a finish after the report arrived, is cut back
-// to what Cloudy saw.
-func TestPaidJob_BackdatedReportIsBounded(t *testing.T) {
+// The pay is the shorter of the stated length and the length Cloudy saw, so
+// a backdated report is cut to what Cloudy saw.
+func TestPaidJob_BackdatedReportIsCut(t *testing.T) {
 	b, esc, _, c := setup(t)
 	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
 	handed := c.at(10 * time.Minute)
+	handOff(t, b, j.JobID, handed)
 	received := handed.Add(time.Second) // the job really took one second
-	backdated := handed.Add(-50 * time.Minute)
-	if err := b.OnReport(context.Background(), observed(j.JobID, backdated, 2*time.Hour, 0, handed, received)); err != nil {
+	if err := b.OnReport(context.Background(), observed(j.JobID, handed.Add(-50*time.Minute), 2*time.Hour, 0, handed, received)); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := b.Job(j.JobID)
 	if got.Millis != 1000 {
-		t.Errorf("bounded run = %d ms, want 1000", got.Millis)
-	}
-	if got.Paid.Cmp(got.Held) >= 0 {
-		t.Errorf("backdated report collected the whole hold: paid %s of %s", got.Paid.RatString(), got.Held.RatString())
+		t.Errorf("paid length = %d ms, want 1000", got.Millis)
 	}
 	ratEq(t, "paid for one second", esc.Balance("producer"), "1/6000000")
 
-	// Without a relay hand-off time (e.g. the relay restarted), the start is
-	// still no earlier than when Cloudy placed the job.
+	// No hand-off recorded anywhere: Cloudy's length counts from the order.
 	j2, _ := b.PlaceOrder(context.Background(), order(time.Hour))
-	placed := c.now()
-	if err := b.OnReport(context.Background(), observed(j2.JobID, placed.Add(-24*time.Hour), 24*time.Hour+time.Second, 0, time.Time{}, placed.Add(time.Second))); err != nil {
+	ordered := c.now()
+	if err := b.OnReport(context.Background(), observed(j2.JobID, ordered.Add(-24*time.Hour), 24*time.Hour+time.Second, 0, time.Time{}, ordered.Add(time.Second))); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := b.Job(j2.JobID); got.Millis != 1000 {
-		t.Errorf("bounded by placement = %d ms, want 1000", got.Millis)
+		t.Errorf("length from the order = %d ms, want 1000", got.Millis)
+	}
+}
+
+// A computer whose clock is 90 seconds fast (inside the relay's 2-minute
+// window) still gets paid for its whole 60-second job: each length uses one
+// clock, so the offset cancels out.
+func TestPaidJob_FastComputerClockStillPaid(t *testing.T) {
+	b, _, _, c := setup(t)
+	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	handed := c.at(time.Minute)
+	handOff(t, b, j.JobID, handed)
+	realStart := handed.Add(2 * time.Second)
+	realFinish := realStart.Add(60 * time.Second)
+	fast := 90 * time.Second
+	obs := observed(j.JobID, realStart.Add(fast), 60*time.Second, 0, handed, realFinish.Add(200*time.Millisecond))
+	if err := b.OnReport(context.Background(), obs); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := b.Job(j.JobID); got.State != StateSettled || got.Millis != 60_000 {
+		t.Errorf("fast clock: %s, %d ms; want settled at 60000", got.State, got.Millis)
 	}
 }
 
@@ -174,6 +199,7 @@ func TestPaidJob_FinishBeforeStartClosesAtZero(t *testing.T) {
 	b, esc, _, c := setup(t)
 	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
 	start := c.at(10 * time.Minute)
+	handOff(t, b, j.JobID, start)
 	if err := b.OnReport(context.Background(), observed(j.JobID, start, -time.Minute, 0, start, start.Add(time.Minute))); err != nil {
 		t.Fatalf("report = %v", err)
 	}
@@ -188,6 +214,7 @@ func TestPaidJob_OverrunCappedAtHold(t *testing.T) {
 	b, esc, _, c := setup(t)
 	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
 	start := c.now()
+	handOff(t, b, j.JobID, start)
 	if err := b.OnReport(context.Background(), observed(j.JobID, start, 3*time.Hour, 0, start, start.Add(3*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
@@ -232,10 +259,13 @@ func TestPaidJob_WrongNodeReportRefused(t *testing.T) {
 	if held, open := esc.Held(j.JobID); !open || held.Cmp(rat("0.0006")) != 0 {
 		t.Error("a report from the wrong computer touched the hold")
 	}
+	if b.ClaimHandOff("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", j.JobID, c.now()) {
+		t.Error("the job was handed to a different computer")
+	}
 }
 
-// Only a clear refusal returns the hold. An unclear answer keeps it open;
-// a retry with the same job ID then learns the job was placed.
+// Only a 4xx on the FIRST attempt returns the hold. An unclear answer keeps
+// it open; a retry with the same job ID that answers 2xx marks it placed.
 func TestPlaceOrder_RefusedVersusUnknown(t *testing.T) {
 	b, esc, fp, _ := setup(t)
 	fp.err = &RefusedError{Status: 409, Reason: "node cannot take this job now: offline"}
@@ -262,6 +292,115 @@ func TestPlaceOrder_RefusedVersusUnknown(t *testing.T) {
 	}
 	if !esc.Conserved() {
 		t.Error("money not conserved")
+	}
+}
+
+// The reviewer's case: the coordinator saved the job and lost the answer;
+// the retry gets a 409 because the computer has not listed itself again.
+// The hold must stay open, and the computer's later report must pay.
+func TestRetry_409KeepsHoldAndReportPays(t *testing.T) {
+	b, esc, fp, c := setup(t)
+	fp.err = errors.New("connection reset by peer")
+	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	fp.err = &RefusedError{Status: 409, Reason: "node cannot take this job now: node has not listed itself since the coordinator started"}
+	b.RetryPlacing(context.Background())
+	if got, _ := b.Job(j.JobID); got.State != StatePlacing || got.Attempts != 2 {
+		t.Fatalf("after a 409 on the retry: %s, %d failed attempts; want placing, 2", got.State, got.Attempts)
+	}
+	ratEq(t, "buyer while unknown", esc.Balance("buyer"), "0.9994")
+
+	handed := c.at(5 * time.Minute)
+	handOff(t, b, j.JobID, handed) // the computer listed again and got the saved job
+	if got, _ := b.Job(j.JobID); got.State != StatePlaced {
+		t.Errorf("after hand-off: %s, want placed", got.State)
+	}
+	b.RetryPlacing(context.Background()) // a placed job is not retried or canceled
+	if err := b.OnReport(context.Background(), observed(j.JobID, handed, 30*time.Minute, 0, handed, handed.Add(30*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	ratEq(t, "producer", esc.Balance("producer"), "0.0003")
+}
+
+// After MaxPlaceAttempts failed attempts the job is canceled and the hold
+// returned; from then on it is never handed out, even when the coordinator
+// offers it to the computer through the relay.
+func TestRetry_CanceledAfterLastAttemptNeverHandedOut(t *testing.T) {
+	b, esc, fp, c := setup(t)
+	b.MaxPlaceAttempts = 3
+	fp.err = errors.New("timeout")
+	j, _ := b.PlaceOrder(context.Background(), order(time.Hour)) // attempt 1
+	fp.err = &RefusedError{Status: 409, Reason: "node has not listed itself"}
+	b.RetryPlacing(context.Background()) // attempt 2
+	if got, _ := b.Job(j.JobID); got.State != StatePlacing {
+		t.Fatalf("after 2 of 3: %s, want placing", got.State)
+	}
+	b.RetryPlacing(context.Background()) // attempt 3: canceled
+	got, _ := b.Job(j.JobID)
+	if got.State != StateRefunded || got.Reason != ReasonCanceled {
+		t.Fatalf("after 3 of 3: %s (%s), want refunded (canceled)", got.State, got.Reason)
+	}
+	ratEq(t, "buyer", esc.Balance("buyer"), "1")
+	sent := len(fp.ids)
+	b.RetryPlacing(context.Background())
+	if len(fp.ids) != sent {
+		t.Error("a canceled job was retried")
+	}
+
+	// SoHoLINK had saved it after all and offers it to the computer.
+	up := &offering{jobs: []employment.Assignment{{JobID: j.JobID, NodeID: identity.NodeID(node)}, {JobID: "free-job", NodeID: identity.NodeID(node)}}}
+	r := &noderelay.Relay{Upstream: up, Now: c.now}
+	b.Attach(r, nil)
+	if err := r.Enroll(context.Background(), identity.NodeID(node), make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		asgs, err := r.PollJobs(context.Background(), identity.NodeID(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(asgs) != 1 || asgs[0].JobID != "free-job" {
+			t.Errorf("poll %d handed out %+v; want only the job that is not a canceled paid job", i, asgs)
+		}
+		c.add(time.Hour)
+	}
+}
+
+// offering is an upstream coordinator that offers a fixed list of jobs.
+type offering struct {
+	coordinator.Coordinator
+	jobs []employment.Assignment
+}
+
+func (o *offering) PollJobs(context.Context, identity.NodeID) ([]employment.Assignment, error) {
+	return o.jobs, nil
+}
+
+// Cancel and hand-off are one step: run them against each other many times;
+// a job is always either handed out (and still held) or canceled (and never
+// handed out), never both.
+func TestCancelAndHandOffNeverBoth(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		b, esc, fp, c := setup(t)
+		b.MaxPlaceAttempts = 2
+		fp.err = errors.New("timeout")
+		j, _ := b.PlaceOrder(context.Background(), order(time.Hour)) // 1 of 2
+		var handed bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); b.RetryPlacing(context.Background()) }() // 2 of 2: cancel
+		go func() { defer wg.Done(); handed = b.ClaimHandOff(node, j.JobID, c.now()) }()
+		wg.Wait()
+		got, _ := b.Job(j.JobID)
+		_, held := esc.Held(j.JobID)
+		switch {
+		case handed && (got.State != StatePlaced || !held):
+			t.Fatalf("run %d: handed out but %s, held %v", i, got.State, held)
+		case !handed && (got.State != StateRefunded || held):
+			t.Fatalf("run %d: not handed out but %s, held %v", i, got.State, held)
+		}
+		if b.ClaimHandOff(node, j.JobID, c.now()) != handed {
+			t.Fatalf("run %d: a second hand-off answered differently", i)
+		}
 	}
 }
 
@@ -296,31 +435,66 @@ func TestPlaceOrder_BuyerCannotCancelPlacement(t *testing.T) {
 	}
 }
 
-// Every hold closes: with no report by the time limit, the whole hold goes
-// back to the buyer (computer offline before running, or stopped mid-run).
-func TestExpireHolds(t *testing.T) {
+// Two limits. Not handed out: canceled HandOffLimit after the order, and
+// never handed out afterwards. Handed out: the limit is the hand-off plus the
+// maximum run time plus the grace.
+func TestExpireHolds_TwoLimits(t *testing.T) {
 	b, esc, fp, c := setup(t)
-	placed, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	waiting, _ := b.PlaceOrder(context.Background(), order(2*time.Hour))
 	fp.err = errors.New("timeout")
-	unknown, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	unknown, _ := b.PlaceOrder(context.Background(), order(2*time.Hour))
+	fp.err = nil
+	late, _ := b.PlaceOrder(context.Background(), order(2*time.Hour))
+	handOff(t, b, late.JobID, c.at(50*time.Minute))
 
-	c.add(time.Hour + DefaultHoldGrace - time.Second)
+	c.add(DefaultHandOffLimit + time.Second)
+	if n := b.ExpireHolds(); n != 2 {
+		t.Errorf("expired %d at the hand-off limit, want 2", n)
+	}
+	for _, id := range []string{waiting.JobID, unknown.JobID} {
+		if got, _ := b.Job(id); got.State != StateRefunded || got.Reason != ReasonNotHandedOut {
+			t.Errorf("job %s = %s (%s); want refunded, not handed out", id, got.State, got.Reason)
+		}
+		if b.ClaimHandOff(node, id, c.now()) {
+			t.Errorf("job %s canceled at the hand-off limit was handed out", id)
+		}
+	}
+	// The handed-out job's limit is 50m + 2h + 1h grace, not the order + 3h.
+	c.t = c.at(50*time.Minute + 2*time.Hour + DefaultHoldGrace - time.Second)
 	if n := b.ExpireHolds(); n != 0 {
-		t.Errorf("expired %d before the limit", n)
+		t.Errorf("expired %d before the handed-out limit", n)
 	}
 	c.add(2 * time.Second)
-	if n := b.ExpireHolds(); n != 2 {
-		t.Errorf("expired %d, want 2", n)
+	if n := b.ExpireHolds(); n != 1 {
+		t.Errorf("expired %d at the handed-out limit, want 1", n)
 	}
-	for _, id := range []string{placed.JobID, unknown.JobID} {
-		if got, _ := b.Job(id); got.State != StateRefunded || got.Reason != ReasonExpired {
-			t.Errorf("job %s = %s (%s)", id, got.State, got.Reason)
-		}
+	if got, _ := b.Job(late.JobID); got.Reason != ReasonExpired {
+		t.Errorf("handed-out job reason = %q", got.Reason)
 	}
 	ratEq(t, "buyer", esc.Balance("buyer"), "1")
 	// A late report for an expired job pays nothing.
-	_ = b.OnReport(context.Background(), observed(placed.JobID, t0, time.Minute, 0, t0, t0.Add(time.Minute)))
+	_ = b.OnReport(context.Background(), observed(late.JobID, t0, time.Minute, 0, t0, t0.Add(time.Minute)))
 	ratEq(t, "producer", esc.Balance("producer"), "0")
+}
+
+// The reviewer's case: 2-hour maximum, handed out 70 minutes after the order,
+// runs the full 2 hours. It reports after order + 2h + grace would have
+// passed under a limit counted from the order, and must still be paid.
+func TestExpireHolds_LateHandOffStillPaid(t *testing.T) {
+	b, esc, _, c := setup(t)
+	b.HandOffLimit = 2 * time.Hour
+	b.HoldGrace = 10 * time.Minute
+	j, _ := b.PlaceOrder(context.Background(), order(2*time.Hour))
+	handed := c.at(70 * time.Minute)
+	handOff(t, b, j.JobID, handed)
+	c.t = handed.Add(2*time.Hour + time.Minute) // order + 3h11m: past order + 2h10m
+	if n := b.ExpireHolds(); n != 0 {
+		t.Fatalf("expired %d; a handed-out job's limit counts from the hand-off", n)
+	}
+	if err := b.OnReport(context.Background(), observed(j.JobID, handed, 2*time.Hour, 0, handed, handed.Add(2*time.Hour+time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	ratEq(t, "producer", esc.Balance("producer"), "0.0012")
 }
 
 func TestPlaceOrder_Refusals(t *testing.T) {
@@ -354,6 +528,7 @@ func TestOffer_ChangeIsNotRetroactive(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := c.now()
+	handOff(t, b, j.JobID, start)
 	_ = b.OnReport(context.Background(), observed(j.JobID, start, time.Hour, 0, start, start.Add(time.Hour)))
 	got, _ := b.Job(j.JobID)
 	ratEq(t, "paid at the old price", got.Paid, "0.0006")
@@ -361,13 +536,19 @@ func TestOffer_ChangeIsNotRetroactive(t *testing.T) {
 	ratEq(t, "new estimate", est, "0.0012")
 }
 
-// The hooks fit the relay's fields and pass settlement errors on.
-func TestHooks_FitRelayAndReportErrors(t *testing.T) {
+// Attach sets all three relay hooks; settlement errors reach onErr.
+func TestAttach_SetsAllHooksAndReportsErrors(t *testing.T) {
 	b, _, _, c := setup(t)
 	var errs []error
-	onReport, onDecline := b.Hooks(func(err error) { errs = append(errs, err) })
-	r := noderelay.Relay{OnReport: onReport, OnDecline: onDecline}
+	r := &noderelay.Relay{}
+	b.Attach(r, func(err error) { errs = append(errs, err) })
+	if r.OnHandOff == nil || r.OnReport == nil || r.OnDecline == nil {
+		t.Fatal("Attach left a hook unset")
+	}
 	j, _ := b.PlaceOrder(context.Background(), order(time.Hour))
+	if !r.OnHandOff(identity.NodeID(node), j.JobID, c.now()) {
+		t.Error("OnHandOff refused an open job")
+	}
 	obs := observed(j.JobID, c.now(), time.Minute, 0, c.now(), c.now().Add(time.Minute))
 	obs.Report.NodeID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 	r.OnReport(context.Background(), obs)
