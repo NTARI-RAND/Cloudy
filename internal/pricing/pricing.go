@@ -13,6 +13,7 @@
 // 0002). The unit of money is whatever the frontend settles in (dollars under
 // escrow); this package does not know or move money, it only computes amounts.
 //
+feat/paid-jobs
 // Status: called by internal/paidjobs, which measures run time from the
 // computer's signed report (bounded by what Cloudy's relay saw) and prices it
 // here. SoHoLINK slice 2 does not meter operator jobs. When a second frontend exists, both
