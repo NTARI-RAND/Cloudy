@@ -13,8 +13,9 @@
 // 0002). The unit of money is whatever the frontend settles in (dollars under
 // escrow); this package does not know or move money, it only computes amounts.
 //
-// Status: library only. Nothing calls it yet. SoHoLINK slice 2 meters usage;
-// Cloudy's job flow prices it here. When a second frontend exists, both
+// Status: called by internal/paidjobs, which takes the run length from the
+// computer's signed report (the shorter of the stated length and the length
+// Cloudy's relay saw) and prices it here. SoHoLINK slice 2 does not meter operator jobs. When a second frontend exists, both
 // frontends in a trade must compute the same amount, and the formula will need
 // a shared package both can import.
 package pricing
