@@ -30,12 +30,12 @@ type dropsLogResponse struct {
 // replay is dead) and the operator key checkpoints verify under. Public read.
 func (s *Server) handleDropsLog(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	cp := s.opLog.Checkpoint(time.Now().UTC())
+	size := s.opLog.Size()
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, dropsLogResponse{
 		LogID:       hx(s.logID[:]),
 		OperatorKey: hx(s.operatorPub),
-		Size:        cp.Size,
+		Size:        size,
 	})
 }
 

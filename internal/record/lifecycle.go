@@ -263,6 +263,12 @@ func (l *LifecycleLog) Append(t Transition) (uint64, error) {
 	return seq, nil
 }
 
+// Size returns the number of transitions in the log without computing the
+// Merkle head that Checkpoint includes.
+func (l *LifecycleLog) Size() uint64 {
+	return uint64(len(l.leafs))
+}
+
 // Checkpoint returns the unsigned checkpoint over the lifecycle tree at UTC
 // instant at. It is the SAME Checkpoint type the dialog log uses — a witness
 // countersigns both the same way — but its Log field is the lifecycle log's
