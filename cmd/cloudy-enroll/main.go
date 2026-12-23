@@ -27,6 +27,7 @@ import (
 
 	"github.com/NTARI-RAND/Cloudy/internal/enroll"
 	"github.com/NTARI-RAND/Cloudy/internal/opcred"
+	"github.com/NTARI-RAND/sohocloud-protocol/operator"
 )
 
 func main() {
@@ -45,6 +46,9 @@ func run(args []string, out io.Writer, in io.Reader) error {
 	email := fs.String("email", "", "operator contact email (receives the verification code)")
 	phone := fs.String("phone", "", "operator contact phone (optional)")
 	keysDir := fs.String("keys", "", "directory holding (or, with -gen-keys, receiving) the 7 key-seed files")
+	algorithm := fs.String("key-algorithm", operator.AlgoEd25519, "operator key suite: ed25519 or ml-dsa-65")
+	upgradeFrom := fs.String("upgrade-from", "", "current Ed25519 key directory for an active operator upgrade")
+	coordinatorID := fs.String("coordinator-id", "", "destination coordinator ID for a signed keyset upgrade")
 	genKeys := fs.Bool("gen-keys", false, "generate a fresh keyset into -keys (fails if one already exists)")
 	session := fs.String("session", "", "verification session id (default: derived from -slug)")
 	codeFile := fs.String("code-file", "", "poll this file for the verification code instead of prompting on stdin")
@@ -54,8 +58,32 @@ func run(args []string, out io.Writer, in io.Reader) error {
 	}
 
 	for _, req := range []struct{ v, n string }{
-		{*portal, "portal"}, {*slug, "slug"}, {*name, "name"}, {*email, "email"}, {*keysDir, "keys"},
+		{*portal, "portal"}, {*slug, "slug"}, {*keysDir, "keys"},
 	} {
+		if req.v == "" {
+			return fmt.Errorf("-%s is required", req.n)
+		}
+	}
+	if *upgradeFrom != "" {
+		if *coordinatorID == "" || *algorithm != operator.AlgoMLDSA65 {
+			return errors.New("-upgrade-from requires -coordinator-id and -key-algorithm ml-dsa-65")
+		}
+		current, err := opcred.LoadKeyset(*upgradeFrom)
+		if err != nil {
+			return fmt.Errorf("load current operator keys: %w", err)
+		}
+		next, err := loadOrGenKeyset(*keysDir, *algorithm, *genKeys, out)
+		if err != nil {
+			return err
+		}
+		runID, err := enroll.NewClient(*portal).Upgrade(context.Background(), *slug, *coordinatorID, current, next)
+		if err != nil {
+			return fmt.Errorf("operator upgrade (run %q): %w", runID, err)
+		}
+		fmt.Fprintf(out, "ML-DSA-65 OPERATOR ACTIVE: %s (run %s)\n", *slug, runID)
+		return nil
+	}
+	for _, req := range []struct{ v, n string }{{*name, "name"}, {*email, "email"}} {
 		if req.v == "" {
 			return fmt.Errorf("-%s is required", req.n)
 		}
@@ -65,7 +93,7 @@ func run(args []string, out io.Writer, in io.Reader) error {
 		sess = "enroll-" + *slug
 	}
 
-	ks, err := loadOrGenKeyset(*keysDir, *genKeys, out)
+	ks, err := loadOrGenKeyset(*keysDir, *algorithm, *genKeys, out)
 	if err != nil {
 		return err
 	}
@@ -96,9 +124,9 @@ func run(args []string, out io.Writer, in io.Reader) error {
 	return nil
 }
 
-func loadOrGenKeyset(dir string, gen bool, out io.Writer) (*opcred.Keyset, error) {
+func loadOrGenKeyset(dir, algorithm string, gen bool, out io.Writer) (*opcred.Keyset, error) {
 	if gen {
-		ks, err := opcred.GenerateKeyset()
+		ks, err := opcred.GenerateKeysetForAlgorithm(algorithm)
 		if err != nil {
 			return nil, fmt.Errorf("generate keyset: %w", err)
 		}
@@ -108,7 +136,7 @@ func loadOrGenKeyset(dir string, gen bool, out io.Writer) (*opcred.Keyset, error
 		fmt.Fprintf(out, "generated a fresh 7-key set in %s\n", dir)
 		return ks, nil
 	}
-	ks, err := opcred.LoadKeyset(dir)
+	ks, err := opcred.LoadKeysetForAlgorithm(dir, algorithm)
 	if err != nil {
 		return nil, fmt.Errorf("load keyset from %s: %w (use -gen-keys to create one)", dir, err)
 	}
