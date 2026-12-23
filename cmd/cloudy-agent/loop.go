@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -121,8 +122,22 @@ func (l *Loop) List(ctx context.Context) error {
 	return nil
 }
 
+// unlisted marks the node as needing a fresh listing before its next
+// heartbeat.
+const unlisted = "\x00unlisted"
+
 // Beat sends a signed heartbeat, re-listing first if what the node accepts has
-// changed since the last listing (the owner came back, or left).
+// changed since the last listing (the owner came back, or left), or if the
+// last listing may have been lost.
+//
+// A refused heartbeat may mean the coordinator forgot the node: SoHoLINK keeps
+// its list of online nodes in memory, so after it restarts every heartbeat is
+// refused until the node lists itself again (Cloudy #41). The refusal reaches
+// the node as a plain error, with nothing a program can rely on to tell "not
+// listed" from other failures, so on any refusal the node lists itself again
+// and retries the heartbeat once. If listing fails too (the coordinator is
+// down), the next beat lists first. A listing is cheap, and re-sending one is
+// harmless: the coordinator keeps the newest.
 func (l *Loop) Beat(ctx context.Context) error {
 	l.mu.Lock()
 	stale := l.listed != capsKey(l.Agent.Capabilities())
@@ -132,6 +147,24 @@ func (l *Loop) Beat(ctx context.Context) error {
 			return err
 		}
 	}
+	err := l.heartbeat(ctx)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.listed = unlisted
+	l.mu.Unlock()
+	if lerr := l.List(ctx); lerr != nil {
+		return fmt.Errorf("heartbeat refused (%w); listing again failed: %v", err, lerr)
+	}
+	if rerr := l.heartbeat(ctx); rerr != nil {
+		return fmt.Errorf("heartbeat refused even after listing again: %w", rerr)
+	}
+	l.log().Info("listed again after a refused heartbeat; the coordinator may have restarted", "first_err", err)
+	return nil
+}
+
+func (l *Loop) heartbeat(ctx context.Context) error {
 	h := liveness.Heartbeat{NodeID: l.Node, SentAt: l.now(), Seq: l.nextSeq()}
 	h.Sign(l.Key)
 	return l.Coord.Heartbeat(ctx, h)
@@ -256,7 +289,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	if err := l.List(ctx); err != nil {
 		l.log().Warn("listing failed; will retry with the next heartbeat", "err", err)
 		l.mu.Lock()
-		l.listed = "\x00unlisted"
+		l.listed = unlisted
 		l.mu.Unlock()
 	}
 	hbT, pollT := time.NewTicker(hb), time.NewTicker(poll)
