@@ -355,3 +355,35 @@ func TestPaidAPI_TestMoneyOnlyOnAdmin(t *testing.T) {
 		t.Errorf("balance: %d %v", code, out)
 	}
 }
+
+// A huge max_run_ms must be refused, not wrap around into a small duration
+// that passes the 24-hour limit (checked before converting).
+func TestPaidAPI_HugeMaxRunRefused(t *testing.T) {
+	f := setup(t)
+	producer, buyer := newMember(t), newMember(t)
+	f.register(producer)
+	f.register(buyer)
+	f.claim(producer.account, f.clock, f.nodePriv)
+	f.offer(producer, f.clock)
+	f.fund(buyer, "1")
+	// 18446744073710 ms is about 2^64 ns: converted first, it wraps to ~0.4 ms.
+	for _, ms := range []string{"18446744073710", "18446744073709551615", "86400001", "0"} {
+		if code, out := f.do(f.srv, "GET", "/paid/estimate?node_id="+node+"&max_run_ms="+ms, nil); code != http.StatusBadRequest {
+			t.Errorf("estimate max_run_ms=%s: %d %v; want 400", ms, code, out)
+		}
+	}
+	for i, ms := range []uint64{18446744073710, 1<<64 - 1, 86400001} {
+		o := f.order(buyer, time.Hour, uint64(100+i))
+		o.MaxRunMillis = ms
+		o.Sign(buyer.priv)
+		if code, out := f.do(f.srv, "POST", "/paid/orders", o); code != http.StatusBadRequest {
+			t.Errorf("order max_run_ms=%d: %d %v; want 400", ms, code, out)
+		}
+	}
+	if code, _ := f.do(f.srv, "GET", "/paid/estimate?node_id="+node+"&max_run_ms=86400000", nil); code != http.StatusOK {
+		t.Errorf("exactly 24 hours: %d, want 200", code)
+	}
+	if len(f.placed) != 0 {
+		t.Errorf("an order with a huge maximum reached the coordinator: %v", f.placed)
+	}
+}

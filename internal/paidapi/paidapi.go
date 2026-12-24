@@ -144,6 +144,20 @@ func (a *API) Maintain(ctx context.Context, every time.Duration) {
 	}
 }
 
+// maxRunLimitMillis is MaxRunLimit in milliseconds.
+const maxRunLimitMillis = uint64(MaxRunLimit / time.Millisecond)
+
+// maxRunFromMillis turns a requested maximum run time in milliseconds into a
+// duration, refusing 0 and anything over MaxRunLimit. The range is checked
+// BEFORE converting: a huge number converted first would wrap around and
+// could come out small enough to pass.
+func maxRunFromMillis(ms uint64) (time.Duration, bool) {
+	if ms == 0 || ms > maxRunLimitMillis {
+		return 0, false
+	}
+	return time.Duration(ms) * time.Millisecond, true
+}
+
 // fresh reports whether a signed message's time is within MaxSkew.
 func (a *API) fresh(at time.Time) bool {
 	d := a.now().Sub(at)
@@ -277,11 +291,12 @@ func (a *API) handleGetOffer(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleEstimate(w http.ResponseWriter, r *http.Request) {
 	node := r.URL.Query().Get("node_id")
 	ms, err := strconv.ParseUint(r.URL.Query().Get("max_run_ms"), 10, 64)
-	if err != nil || ms == 0 || time.Duration(ms)*time.Millisecond > MaxRunLimit {
+	maxRun, ok := maxRunFromMillis(ms)
+	if err != nil || !ok {
 		writeErr(w, http.StatusBadRequest, "max_run_ms must be a whole number of milliseconds, 1 to 24 hours")
 		return
 	}
-	amt, err := a.cfg.Service.Estimate(node, time.Duration(ms)*time.Millisecond)
+	amt, err := a.cfg.Service.Estimate(node, maxRun)
 	if errors.Is(err, paidjobs.ErrNoOffer) {
 		writeErr(w, http.StatusNotFound, "this computer has no offer")
 		return
@@ -353,8 +368,8 @@ func (a *API) handleOrder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "issued_at is too far from the server's clock")
 		return
 	}
-	maxRun := time.Duration(o.MaxRunMillis) * time.Millisecond
-	if o.MaxRunMillis == 0 || maxRun > MaxRunLimit {
+	maxRun, ok := maxRunFromMillis(o.MaxRunMillis)
+	if !ok {
 		writeErr(w, http.StatusBadRequest, "max_run_ms must be 1 millisecond to 24 hours")
 		return
 	}
