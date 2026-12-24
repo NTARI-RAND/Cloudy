@@ -183,6 +183,17 @@ func (r *Relay) Enroll(ctx context.Context, node identity.NodeID, pub ed25519.Pu
 	return nil
 }
 
+// NodeKey returns an enrolled node's public key (a copy).
+func (r *Relay) NodeKey(id identity.NodeID) (ed25519.PublicKey, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st, ok := r.nodes[id]
+	if !ok {
+		return nil, false
+	}
+	return append(ed25519.PublicKey(nil), st.pub...), true
+}
+
 // node returns the enrolled state for id; callers hold r.mu.
 func (r *Relay) node(id identity.NodeID) (*nodeState, error) {
 	st, ok := r.nodes[id]

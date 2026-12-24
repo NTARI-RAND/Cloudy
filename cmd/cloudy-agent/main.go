@@ -57,15 +57,24 @@ func main() {
 		class     = flag.String("class", string(listing.ClassStandard), "compute class: micro | standard | server")
 		hbEvery   = flag.Duration("heartbeat", 30*time.Second, "heartbeat interval")
 		pollEvery = flag.Duration("poll", 10*time.Second, "job poll interval")
+		ownerAcct = flag.String("claim-owner", "", "print this computer's signed owner claim naming this account ID (hex) as the one paid for its jobs, then exit; send it to cloudyd's POST /paid/owners")
+		platform  = flag.String("platform", "cloudy", "the Cloudy platform the owner claim is for (cloudyd -platform)")
 	)
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	nodeID, err := resolveNodeID(*nodeFlag, *idPath, *coordURL != "")
+	nodeID, err := resolveNodeID(*nodeFlag, *idPath, *coordURL != "" || *ownerAcct != "")
 	if err != nil {
 		log.Error("node ID", "err", err)
 		os.Exit(1)
+	}
+	if *ownerAcct != "" {
+		if err := claimOwner(os.Stdout, *platform, nodeID, *keyPath, *ownerAcct, time.Now()); err != nil {
+			log.Error("owner claim", "err", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	placement := contribute.Scavenged
