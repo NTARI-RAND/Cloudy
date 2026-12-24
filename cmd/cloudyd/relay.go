@@ -29,14 +29,16 @@ type relayConfig struct {
 	Beat, Poll   time.Duration // roll-up windows; 0 = package defaults
 }
 
-// newRelay builds the relay and enrolls the listed nodes, upstream first.
-func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, error) {
+// newRelay builds the relay and enrolls the listed nodes, upstream first. It
+// also returns the operator-credential signer, so other operator calls (paid
+// job placement) use the same credential.
+func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, func(*http.Request) error, error) {
 	if cfg.OperatorID == "" || cfg.KeysDir == "" {
-		return nil, fmt.Errorf("-orchestrator needs -operator-id and -operator-keys")
+		return nil, nil, fmt.Errorf("-orchestrator needs -operator-id and -operator-keys")
 	}
 	ks, err := opcred.LoadKeyset(cfg.KeysDir)
 	if err != nil {
-		return nil, fmt.Errorf("load operator keys: %w", err)
+		return nil, nil, fmt.Errorf("load operator keys: %w", err)
 	}
 	signer := opcred.NewTransmissionSigner(cfg.OperatorID, ks)
 	operatorAuth := func(req *http.Request) error {
@@ -56,15 +58,15 @@ func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, error) {
 	if cfg.NodesFile != "" {
 		nodes, err := readNodes(cfg.NodesFile)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, n := range nodes {
 			if err := r.Enroll(ctx, n.id, n.pub); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	return r, nil
+	return r, operatorAuth, nil
 }
 
 type enrolledNode struct {

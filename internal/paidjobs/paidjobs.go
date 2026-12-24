@@ -241,9 +241,10 @@ func (b *Service) maxAttempts() int {
 // SetOffer records or replaces a producer's offer for a computer. A new
 // offer applies to later orders only; jobs already ordered keep their terms.
 //
-// GAP, must close before wiring to the member API: nothing here checks that
-// the computer belongs to that producer, so the caller must, or one member
-// could redirect the pay for another member's computer.
+// SetOffer does not itself check that the computer belongs to the producer;
+// its caller must, or one member could redirect the pay for another member's
+// computer. The member API (internal/paidapi) accepts an offer only from the
+// account the computer itself named in a signed OwnerClaim.
 func (b *Service) SetOffer(o Offer) error {
 	if o.NodeID == "" || o.Producer == "" {
 		return errEmptyOffer
@@ -255,6 +256,22 @@ func (b *Service) SetOffer(o Offer) error {
 	defer b.mu.Unlock()
 	b.offers[o.NodeID] = o
 	return nil
+}
+
+// RemoveOffer withdraws a computer's offer, e.g. when the computer names a
+// new owner. Jobs already ordered keep their producer and terms.
+func (b *Service) RemoveOffer(nodeID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.offers, nodeID)
+}
+
+// OfferFor returns a computer's current offer.
+func (b *Service) OfferFor(nodeID string) (Offer, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o, ok := b.offers[nodeID]
+	return o, ok
 }
 
 // Estimate returns the exact price of maxRun on a computer at its current offer.

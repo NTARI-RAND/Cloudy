@@ -57,15 +57,27 @@ func main() {
 		class     = flag.String("class", string(listing.ClassStandard), "compute class: micro | standard | server")
 		hbEvery   = flag.Duration("heartbeat", 30*time.Second, "heartbeat interval")
 		pollEvery = flag.Duration("poll", 10*time.Second, "job poll interval")
+		ownerAcct = flag.String("claim-owner", "", "print this computer's signed owner claim naming this account ID (hex) as the one paid for its jobs, then exit; send it to cloudyd's POST /paid/owners")
+		platform  = flag.String("platform", "cloudy", "the Cloudy platform the owner claim is for (cloudyd -platform)")
+		vcpus     = flag.Int("vcpus", 0, "CPUs to advertise (0: detect)")
+		memMB     = flag.Int("mem-mb", 0, "memory to advertise, MB (0: detect on Linux)")
+		diskMB    = flag.Int("disk-mb", 0, "disk to advertise, MB (0: none)")
 	)
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	nodeID, err := resolveNodeID(*nodeFlag, *idPath, *coordURL != "")
+	nodeID, err := resolveNodeID(*nodeFlag, *idPath, *coordURL != "" || *ownerAcct != "")
 	if err != nil {
 		log.Error("node ID", "err", err)
 		os.Exit(1)
+	}
+	if *ownerAcct != "" {
+		if err := claimOwner(os.Stdout, *platform, nodeID, *keyPath, *ownerAcct, time.Now()); err != nil {
+			log.Error("owner claim", "err", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	placement := contribute.Scavenged
@@ -105,7 +117,12 @@ func main() {
 	if *coordURL != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := runLoop(ctx, agent, reg, log, *coordURL, nodeID, *keyPath, *coordPub, *class, *hbEvery, *pollEvery); err != nil {
+		caps, err := capacity(*vcpus, *memMB, *diskMB, procMeminfo)
+		if err != nil {
+			log.Error("capacity", "err", err)
+			os.Exit(1)
+		}
+		if err := runLoop(ctx, agent, reg, log, *coordURL, nodeID, *keyPath, *coordPub, *class, caps, *hbEvery, *pollEvery); err != nil {
 			log.Error("coordinator loop", "err", err)
 			os.Exit(1)
 		}
@@ -173,7 +190,7 @@ func runSelfTest(ctx context.Context, agent *Agent, log *slog.Logger) {
 // runLoop runs the agent → coordinator loop until ctx ends, serving the pinned
 // service alongside it when there is one.
 func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *slog.Logger,
-	coordURL, nodeID, keyPath, coordPubHex, class string, hb, poll time.Duration) error {
+	coordURL, nodeID, keyPath, coordPubHex, class string, caps listing.Capacity, hb, poll time.Duration) error {
 	key, err := loadOrCreateKey(keyPath)
 	if err != nil {
 		return err
@@ -193,6 +210,7 @@ func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *s
 	}
 	log.Info("node key ready; your frontend must enroll this public key",
 		"node", nodeID, "public_key", base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+	log.Info("advertising", "vcpus", caps.VCPUs, "mem_mb", caps.MemMB, "disk_mb", caps.DiskMB)
 
 	if _, ok := reg.Service(); ok {
 		go func() {
@@ -204,7 +222,7 @@ func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *s
 	l := &Loop{
 		Agent: agent, Coord: coord.DialWith(coordURL, noderelay.NodeAuth(identity.NodeID(nodeID), key, nil)),
 		Node: identity.NodeID(nodeID),
-		Key:  key, CoordKey: coordKey, Class: listing.ComputeClass(class),
+		Key:  key, CoordKey: coordKey, Class: listing.ComputeClass(class), Capacity: caps,
 		Heartbeat: hb, Poll: poll, Log: log,
 	}
 	if err := l.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
