@@ -73,7 +73,9 @@ func (o *SignedOffer) Verify(member ed25519.PublicKey) bool {
 }
 
 // SignedOrder is a buyer's order for a job on one computer, signed with the
-// buyer's member key. Nonce lets a buyer send two otherwise identical orders
+// buyer's member key. MaxAmount is the price the buyer saw for MaxRunMillis
+// (GET /paid/estimate); Cloudy refuses the order if the hold would be more.
+// Nonce lets a buyer send two otherwise identical orders
 // in the same instant; Cloudy refuses the exact same order twice.
 type SignedOrder struct {
 	Platform       string    `json:"platform"`
@@ -86,6 +88,7 @@ type SignedOrder struct {
 	StorageGB      int64     `json:"storage_gb"`
 	GPURequired    bool      `json:"gpu_required"`
 	MaxRunMillis   uint64    `json:"max_run_ms"`
+	MaxAmount      string    `json:"max_amount"` // the most the buyer accepts to have held, exact: "3/5000" or "0.0006"
 	IssuedAt       time.Time `json:"issued_at"`
 	Nonce          uint64    `json:"nonce"`
 	Sig            []byte    `json:"sig"`
@@ -94,7 +97,7 @@ type SignedOrder struct {
 func (o *SignedOrder) bytes() []byte {
 	return canon.New(domainOrder).String(o.Platform).String(o.Buyer).String(o.NodeID).
 		String(o.WorkloadType).String(o.ContainerImage).Int64(o.CPUCores).Int64(o.RAMMB).
-		Int64(o.StorageGB).Bool(o.GPURequired).Uint64(o.MaxRunMillis).Time(o.IssuedAt).
+		Int64(o.StorageGB).Bool(o.GPURequired).Uint64(o.MaxRunMillis).String(o.MaxAmount).Time(o.IssuedAt).
 		Uint64(o.Nonce).Sum()
 }
 

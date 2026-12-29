@@ -399,7 +399,15 @@ func (a *API) handleOrder(w http.ResponseWriter, r *http.Request) {
 	a.seenSigs[key] = o.IssuedAt
 	a.mu.Unlock()
 
-	j, err := a.cfg.Service.PlaceOrder(r.Context(), paidjobs.Order{Buyer: o.Buyer, MaxRun: maxRun, Work: paidjobs.PlaceRequest{
+	maxAmount, ok := parseAmount(o.MaxAmount)
+	if !ok {
+		a.mu.Lock()
+		delete(a.seenSigs, key)
+		a.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "max_amount must be the most you accept to pay, exact: a decimal such as 0.0006 or a fraction such as 3/5000 (from GET /paid/estimate)")
+		return
+	}
+	j, err := a.cfg.Service.PlaceOrder(r.Context(), paidjobs.Order{Buyer: o.Buyer, MaxRun: maxRun, MaxAmount: maxAmount, Work: paidjobs.PlaceRequest{
 		NodeID: o.NodeID, WorkloadType: o.WorkloadType, ContainerImage: o.ContainerImage,
 		CPUCores: int(o.CPUCores), RAMMB: int(o.RAMMB), StorageGB: int(o.StorageGB), GPURequired: o.GPURequired}})
 	switch {
@@ -412,6 +420,8 @@ func (a *API) handleOrder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": viewJob(j)})
 	case errors.Is(err, paidjobs.ErrNoOffer):
 		writeErr(w, http.StatusNotFound, "this computer has no offer")
+	case errors.Is(err, paidjobs.ErrPriceAbove):
+		writeErr(w, http.StatusConflict, "the price is now higher than the most you accepted; get a new estimate and order again")
 	case errors.Is(err, paidjobs.ErrOwnComputer):
 		writeErr(w, http.StatusConflict, "a member cannot order a job on their own computer")
 	case errors.Is(err, paidjobs.ErrBadOrder):
@@ -443,6 +453,19 @@ func (a *API) handleAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 var decimalRE = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,6})?$`)
+
+// amountRE is an exact amount as a plain decimal or a fraction, with bounded
+// length: no signs, no exponents (big.Rat would accept "1e999999999" and try
+// to build it), no zero denominator.
+var amountRE = regexp.MustCompile(`^([0-9]{1,30}(\.[0-9]{1,30})?|[0-9]{1,40}/[1-9][0-9]{0,39})$`)
+
+// parseAmount reads an exact amount such as "0.0006" or "3/5000".
+func parseAmount(s string) (*big.Rat, bool) {
+	if !amountRE.MatchString(s) {
+		return nil, false
+	}
+	return new(big.Rat).SetString(s)
+}
 
 type testMoneyRequest struct {
 	Account string `json:"account"`

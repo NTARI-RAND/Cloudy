@@ -135,7 +135,7 @@ func (f *fixture) offer(m member, at time.Time) (int, map[string]any) {
 
 func (f *fixture) order(m member, maxRun time.Duration, nonce uint64) paidjobs.SignedOrder {
 	o := paidjobs.SignedOrder{Platform: platform, Buyer: m.account, NodeID: node, WorkloadType: "batch_compute",
-		ContainerImage: image, CPUCores: 1, RAMMB: 512, MaxRunMillis: uint64(maxRun.Milliseconds()), IssuedAt: f.clock, Nonce: nonce}
+		ContainerImage: image, CPUCores: 1, RAMMB: 512, MaxRunMillis: uint64(maxRun.Milliseconds()), MaxAmount: "1", IssuedAt: f.clock, Nonce: nonce}
 	o.Sign(m.priv)
 	return o
 }
@@ -288,7 +288,7 @@ func TestPaidAPI_StaleAndReplayedMessagesRefused(t *testing.T) {
 	if len(f.placed) != 2 {
 		t.Errorf("placed %d jobs, want 2", len(f.placed))
 	}
-	other := paidjobs.SignedOrder{Platform: platform, Buyer: buyer.account, NodeID: node, WorkloadType: "batch_compute", MaxRunMillis: 1000, IssuedAt: f.clock, Nonce: 9}
+	other := paidjobs.SignedOrder{Platform: platform, Buyer: buyer.account, NodeID: node, WorkloadType: "batch_compute", MaxRunMillis: 1000, MaxAmount: "1", IssuedAt: f.clock, Nonce: 9}
 	other.Sign(producer.priv)
 	if code, _ := f.do(f.srv, "POST", "/paid/orders", other); code != http.StatusUnauthorized {
 		t.Errorf("order signed by someone else: %d, want 401", code)
@@ -385,5 +385,46 @@ func TestPaidAPI_HugeMaxRunRefused(t *testing.T) {
 	}
 	if len(f.placed) != 0 {
 		t.Errorf("an order with a huge maximum reached the coordinator: %v", f.placed)
+	}
+}
+
+// The buyer's signed maximum: a price rise after the estimate refuses the
+// order and holds nothing; malformed maximums are refused before parsing
+// (no exponents, no signs).
+func TestPaidAPI_BuyersMaximumPrice(t *testing.T) {
+	f := setup(t)
+	producer, buyer := newMember(t), newMember(t)
+	f.register(producer)
+	f.register(buyer)
+	f.claim(producer.account, f.clock, f.nodePriv)
+	f.offer(producer, f.clock)
+	f.fund(buyer, "1")
+	_, est := f.do(f.srv, "GET", "/paid/estimate?node_id="+node+"&max_run_ms=3600000", nil)
+	saw := est["amount"].(string)
+
+	dearer := paidjobs.SignedOffer{Platform: platform, NodeID: node, Producer: producer.account, Rate: "0.24", DrawMilliW: 5000, IssuedAt: f.clock.Add(time.Second)}
+	dearer.Sign(producer.priv)
+	if code, _ := f.do(f.srv, "POST", "/paid/offers", dearer); code != http.StatusOK {
+		t.Fatalf("price rise: %d", code)
+	}
+	o := f.order(buyer, time.Hour, 1)
+	o.MaxAmount = saw
+	o.Sign(buyer.priv)
+	if code, out := f.do(f.srv, "POST", "/paid/orders", o); code != http.StatusConflict {
+		t.Errorf("order after a price rise: %d %v; want 409", code, out)
+	}
+	if _, out := f.do(f.srv, "GET", "/paid/accounts/"+buyer.account, nil); out["available"] != "1" {
+		t.Errorf("buyer balance after a refused order = %v; want 1", out["available"])
+	}
+	for i, bad := range []string{"", "-1", "1e999999999", "1/0", "abc", " 1", "0x10"} {
+		o := f.order(buyer, time.Hour, uint64(10+i))
+		o.MaxAmount = bad
+		o.Sign(buyer.priv)
+		if code, _ := f.do(f.srv, "POST", "/paid/orders", o); code != http.StatusBadRequest {
+			t.Errorf("max_amount %q: %d, want 400", bad, code)
+		}
+	}
+	if len(f.placed) != 0 {
+		t.Errorf("a refused order reached the coordinator: %v", f.placed)
 	}
 }

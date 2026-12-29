@@ -79,7 +79,10 @@ var (
 	// ErrPlaceCanceled: MaxPlaceAttempts attempts failed; the job was
 	// canceled inside Cloudy and the hold returned.
 	ErrPlaceCanceled = errors.New("paidjobs: placement failed too many times; the job was canceled")
-	errEmptyOffer    = errors.New("paidjobs: offer needs a computer and a producer")
+	// ErrPriceAbove: the hold for this order is more than the most the buyer
+	// accepted (the price went up since they saw it). Nothing was held.
+	ErrPriceAbove = errors.New("paidjobs: the price is higher than the buyer accepted")
+	errEmptyOffer = errors.New("paidjobs: offer needs a computer and a producer")
 )
 
 // Offer is a producer's computer and the prices they state for it.
@@ -125,6 +128,11 @@ type Order struct {
 	Buyer  string
 	Work   PlaceRequest
 	MaxRun time.Duration // the buyer pays for at most this much run time
+	// MaxAmount is the most the buyer agreed to have held: the price they
+	// saw for MaxRun. If the producer's price went up since, the order is
+	// refused (ErrPriceAbove) and nothing is held (decision 0003: buyers see
+	// the price before they buy). Required.
+	MaxAmount *big.Rat
 }
 
 // State is where a job is in its life.
@@ -335,6 +343,12 @@ func (b *Service) PlaceOrder(ctx context.Context, ord Order) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ord.MaxAmount == nil || ord.MaxAmount.Sign() < 0 {
+		return nil, fmt.Errorf("%w: the most the buyer accepts is required", ErrBadOrder)
+	}
+	if held.Cmp(ord.MaxAmount) > 0 {
+		return nil, fmt.Errorf("%w: %s is more than the %s the buyer accepted", ErrPriceAbove, held.RatString(), ord.MaxAmount.RatString())
+	}
 	jobID, err := newJobID()
 	if err != nil {
 		return nil, err
@@ -404,8 +418,12 @@ func (b *Service) RetryPlacing(ctx context.Context) {
 }
 
 // ClaimHandOff is asked by the relay before it hands a job to a computer
-// (noderelay.Relay.OnHandOff). For a job that is not a paid job it says yes.
-// For an open paid job on that computer it records the first hand-off time,
+// (noderelay.Relay.OnHandOff). For a job Cloudy does not know it says no:
+// every job this operator places is a paid job recorded here first, and
+// SoHoLINK offers an operator's computers only that operator's jobs, so an
+// unknown job is one Cloudy lost (jobs live in memory; a cloudyd restart
+// forgets them) or never placed, and running it would be work nobody pays
+// for. For an open paid job on that computer it records the first hand-off time,
 // moves a "placing" job to placed (the coordinator offered it, so it saved
 // it), and says yes. For a canceled or otherwise closed paid job, or the
 // wrong computer, it says no, every time: such a job never runs. The check
@@ -414,10 +432,7 @@ func (b *Service) ClaimHandOff(node, jobID string, at time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	j, ok := b.jobs[jobID]
-	if !ok {
-		return true
-	}
-	if !open(j) || node != j.NodeID {
+	if !ok || !open(j) || node != j.NodeID {
 		return false
 	}
 	if j.HandedAt.IsZero() {

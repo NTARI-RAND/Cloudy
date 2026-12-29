@@ -4,10 +4,14 @@
 //  1. registers two members, a producer and a buyer (fresh keys, kept only in
 //     memory: this is a demonstration, not a wallet);
 //  2. has the computer name the producer as its owner, signed with the
-//     computer's own node key (the same claim cloudy-agent -claim-owner makes);
+//     computer's own node key (the same claim cloudy-agent -claim-owner makes).
+//     The producer's key exists only while the tool runs, so this takes the
+//     computer from its real owner and removes their prices: the tool stops
+//     if the computer already has an offer, unless -replace-owner is given;
 //  3. sets the producer's prices;
 //  4. adds test money for the buyer (admin route, loopback only);
-//  5. places an order and waits until the computer has run it and the
+//  5. asks for the price of the maximum run time, signs an order that accepts
+//     at most that price, and waits until the computer has run it and the
 //     producer is paid, then prints what was held, paid and returned.
 //
 // Run it on the machine that runs cloudyd, with the computer's node key file
@@ -36,7 +40,7 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "cloudy-pilot:", err)
 		os.Exit(1)
 	}
@@ -46,10 +50,12 @@ type config struct {
 	api, admin, platform, node, keyPath, image, rate, money string
 	draw                                                    uint64
 	maxRun, wait                                            time.Duration
+	replaceOwner                                            bool
 }
 
-func run() error {
+func run(args []string) error {
 	var c config
+	flag := flag.NewFlagSet("cloudy-pilot", flag.ContinueOnError)
 	flag.StringVar(&c.api, "cloudyd", "http://127.0.0.1:8088", "cloudyd member API base URL")
 	flag.StringVar(&c.admin, "admin", "http://127.0.0.1:8089", "cloudyd test-money admin base URL (loopback)")
 	flag.StringVar(&c.platform, "platform", "cloudy", "cloudyd -platform")
@@ -61,13 +67,21 @@ func run() error {
 	flag.StringVar(&c.money, "test-money", "1.00", "test money to give the buyer")
 	flag.DurationVar(&c.maxRun, "max-run", time.Hour, "the order's maximum run time")
 	flag.DurationVar(&c.wait, "wait", 3*time.Minute, "how long to wait for the job to finish")
-	flag.Parse()
+	flag.BoolVar(&c.replaceOwner, "replace-owner", false, "go on even if the computer already has an owner's offer (this tool's owner replaces them and their prices)")
+	if err := flag.Parse(args); err != nil {
+		return err
+	}
 	if c.node == "" || c.image == "" {
 		return errors.New("-node and -image are required")
 	}
 	nodeKey, err := readNodeKey(c.keyPath)
 	if err != nil {
 		return err
+	}
+	if status, err := getStatus(c.api + "/paid/offers/" + c.node); err != nil {
+		return err
+	} else if status == http.StatusOK && !c.replaceOwner {
+		return fmt.Errorf("computer %s already has an owner's offer; this tool would replace that owner and remove their prices (use -replace-owner to go on anyway)", c.node)
 	}
 
 	producer, err := register(c, "producer")
@@ -99,8 +113,17 @@ func run() error {
 	}
 	fmt.Printf("4. buyer given %s in TEST MONEY\n", c.money)
 
+	var est map[string]any
+	if err := get(fmt.Sprintf("%s/paid/estimate?node_id=%s&max_run_ms=%d", c.api, c.node, c.maxRun.Milliseconds()), &est); err != nil {
+		return fmt.Errorf("estimate: %w", err)
+	}
+	price, _ := est["amount"].(string)
+	if price == "" {
+		return fmt.Errorf("estimate: no price returned: %v", est)
+	}
 	order := paidjobs.SignedOrder{Platform: c.platform, Buyer: buyer.account, NodeID: c.node, WorkloadType: "batch_compute",
-		ContainerImage: c.image, CPUCores: 1, RAMMB: 256, MaxRunMillis: uint64(c.maxRun.Milliseconds()), IssuedAt: time.Now().UTC(), Nonce: 1}
+		ContainerImage: c.image, CPUCores: 1, RAMMB: 256, MaxRunMillis: uint64(c.maxRun.Milliseconds()), MaxAmount: price,
+		IssuedAt: time.Now().UTC(), Nonce: 1}
 	order.Sign(buyer.priv)
 	var job map[string]any
 	status, err := postAny(c.api+"/paid/orders", order, &job)
@@ -197,6 +220,16 @@ func postAny(url string, body any, out any) (int, error) {
 	if resp.StatusCode >= 300 && out == nil {
 		return resp.StatusCode, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
+	return resp.StatusCode, nil
+}
+
+// getStatus returns only the HTTP status of a GET.
+func getStatus(url string) (int, error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
 	return resp.StatusCode, nil
 }
 
