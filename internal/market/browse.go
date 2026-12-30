@@ -7,6 +7,7 @@ import (
 
 // ListingQuery selects listings, never sales, in catalogue append order.
 // Rails matches ANY selected rail; an empty set imposes no rail filter.
+// With a maker or rail filter, an empty Category searches across categories.
 // Start is a catalogue log position. Limit zero preserves unpaged traversal.
 // Like the other catalogue methods, Browse requires external synchronization.
 type ListingQuery struct {
@@ -38,6 +39,9 @@ func (c *Catalog) Browse(q ListingQuery) (ListingPage, error) {
 // browse shares traversal with queries whose bounds are valid by construction.
 func (c *Catalog) browse(q ListingQuery) ListingPage {
 	page := ListingPage{}
+	if q.Category == "" && len(q.Maker) == 0 && !q.Rails.Valid() {
+		return page
+	}
 	for pos := q.Start; pos < len(c.log); pos++ {
 		l := c.log[pos].Listing
 		if l == nil || !q.matches(*l) {
@@ -54,7 +58,7 @@ func (c *Catalog) browse(q ListingQuery) ListingPage {
 }
 
 func (q ListingQuery) matches(l Listing) bool {
-	if l.Category != q.Category || (len(q.Maker) > 0 && !l.Maker.Equal(q.Maker)) {
+	if (q.Category != "" && l.Category != q.Category) || (len(q.Maker) > 0 && !l.Maker.Equal(q.Maker)) {
 		return false
 	}
 	return !q.Rails.Valid() || (q.Rails.Fiat && l.Rails.Fiat) || (q.Rails.MemberCredit && l.Rails.MemberCredit)
