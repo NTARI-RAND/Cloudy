@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"time"
 
@@ -45,7 +46,8 @@ import (
 
 func main() {
 	var (
-		nodeID    = flag.String("node", "cloudy-node-0", "node identifier")
+		nodeFlag  = flag.String("node", "", "node ID; with -coordinator it must be a lowercase UUID (default: read from -node-id-file, created on first run)")
+		idPath    = flag.String("node-id-file", "cloudy-node.id", "file holding this machine's node ID (a random UUID, created on first run); used with -coordinator when -node is empty")
 		pinned    = flag.Bool("pinned", true, "pinned (dedicated) capacity; false = scavenged (idle-first)")
 		withSvc   = flag.Bool("service", true, "offer the demo presence service (requires -pinned)")
 		selftest  = flag.Bool("selftest", true, "run a store->audit->echo self-test and exit (ignored with -coordinator)")
@@ -55,10 +57,28 @@ func main() {
 		class     = flag.String("class", string(listing.ClassStandard), "compute class: micro | standard | server")
 		hbEvery   = flag.Duration("heartbeat", 30*time.Second, "heartbeat interval")
 		pollEvery = flag.Duration("poll", 10*time.Second, "job poll interval")
+		ownerAcct = flag.String("claim-owner", "", "print this computer's signed owner claim naming this account ID (hex) as the one paid for its jobs, then exit; send it to cloudyd's POST /paid/owners")
+		platform  = flag.String("platform", "cloudy", "the Cloudy platform the owner claim is for (cloudyd -platform)")
+		vcpus     = flag.Int("vcpus", 0, "CPUs to advertise (0: detect)")
+		memMB     = flag.Int("mem-mb", 0, "memory to advertise, MB (0: detect on Linux)")
+		diskMB    = flag.Int("disk-mb", 0, "disk to advertise, MB (0: none)")
 	)
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	nodeID, err := resolveNodeID(*nodeFlag, *idPath, *coordURL != "" || *ownerAcct != "")
+	if err != nil {
+		log.Error("node ID", "err", err)
+		os.Exit(1)
+	}
+	if *ownerAcct != "" {
+		if err := claimOwner(os.Stdout, *platform, nodeID, *keyPath, *ownerAcct, time.Now()); err != nil {
+			log.Error("owner claim", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	placement := contribute.Scavenged
 	kinds := []contribute.WorkloadKind{contribute.Compute, contribute.Storage}
@@ -69,7 +89,7 @@ func main() {
 		}
 	}
 
-	reg, err := contribute.NewRegistry(contribute.NodeContract{NodeID: *nodeID, Placement: placement, Kinds: kinds})
+	reg, err := contribute.NewRegistry(contribute.NodeContract{NodeID: nodeID, Placement: placement, Kinds: kinds})
 	if err != nil {
 		log.Error("contract invalid", "err", err)
 		os.Exit(1)
@@ -92,12 +112,17 @@ func main() {
 	// ownerActive: no real hardware probe yet (that is the gopsutil port);
 	// pinned nodes are never gated, so this stub is correct for -pinned.
 	agent := NewAgent(reg, func() bool { return false }, log)
-	log.Info("cloudy-agent up", "node", *nodeID, "placement", placement.String(), "capabilities", capsToStrings(agent.Capabilities()))
+	log.Info("cloudy-agent up", "node", nodeID, "placement", placement.String(), "capabilities", capsToStrings(agent.Capabilities()))
 
 	if *coordURL != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := runLoop(ctx, agent, reg, log, *coordURL, *nodeID, *keyPath, *coordPub, *class, *hbEvery, *pollEvery); err != nil {
+		caps, err := capacity(*vcpus, *memMB, *diskMB, procMeminfo)
+		if err != nil {
+			log.Error("capacity", "err", err)
+			os.Exit(1)
+		}
+		if err := runLoop(ctx, agent, reg, log, *coordURL, nodeID, *keyPath, *coordPub, *class, caps, *hbEvery, *pollEvery); err != nil {
 			log.Error("coordinator loop", "err", err)
 			os.Exit(1)
 		}
@@ -165,7 +190,7 @@ func runSelfTest(ctx context.Context, agent *Agent, log *slog.Logger) {
 // runLoop runs the agent → coordinator loop until ctx ends, serving the pinned
 // service alongside it when there is one.
 func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *slog.Logger,
-	coordURL, nodeID, keyPath, coordPubHex, class string, hb, poll time.Duration) error {
+	coordURL, nodeID, keyPath, coordPubHex, class string, caps listing.Capacity, hb, poll time.Duration) error {
 	key, err := loadOrCreateKey(keyPath)
 	if err != nil {
 		return err
@@ -185,6 +210,7 @@ func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *s
 	}
 	log.Info("node key ready; your frontend must enroll this public key",
 		"node", nodeID, "public_key", base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+	log.Info("advertising", "vcpus", caps.VCPUs, "mem_mb", caps.MemMB, "disk_mb", caps.DiskMB)
 
 	if _, ok := reg.Service(); ok {
 		go func() {
@@ -196,13 +222,39 @@ func runLoop(ctx context.Context, agent *Agent, reg *contribute.Registry, log *s
 	l := &Loop{
 		Agent: agent, Coord: coord.DialWith(coordURL, noderelay.NodeAuth(identity.NodeID(nodeID), key, nil)),
 		Node: identity.NodeID(nodeID),
-		Key:  key, CoordKey: coordKey, Class: listing.ComputeClass(class),
+		Key:  key, CoordKey: coordKey, Class: listing.ComputeClass(class), Capacity: caps,
 		Heartbeat: hb, Poll: poll, Log: log,
 	}
 	if err := l.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+// resolveNodeID picks this machine's node ID. An explicit -node wins. Without
+// one, the coordinator loop uses the ID in idPath, creating a random UUID there
+// on first run so the machine keeps its ID across restarts; the local self-test
+// and service modes, which talk to no orchestrator, use a fixed label. With a
+// coordinator the ID must be a lowercase UUID, the form the orchestrator
+// registers nodes by (SoHoLINK POST /operators/nodes).
+func resolveNodeID(flagID, idPath string, withCoordinator bool) (string, error) {
+	if !withCoordinator {
+		if flagID == "" {
+			return "cloudy-node-0", nil
+		}
+		return flagID, nil
+	}
+	if flagID != "" {
+		if !noderelay.ValidNodeID(identity.NodeID(flagID)) {
+			return "", fmt.Errorf("-node %q: with -coordinator the node ID must be a lowercase UUID; omit -node to use -node-id-file", flagID)
+		}
+		return flagID, nil
+	}
+	id, err := noderelay.LoadOrCreateNodeID(idPath)
+	if err != nil {
+		return "", err
+	}
+	return string(id), nil
 }
 
 // loadOrCreateKey reads the node's ed25519 seed (hex) from path, creating it
@@ -224,7 +276,10 @@ func loadOrCreateKey(path string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read node key: %w", err)
 	}
-	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+	// Windows has no POSIX mode bits: Go reports every writable file as 0666
+	// and chmod only toggles read-only, so this check could never pass there.
+	// Access on Windows comes from the folder's ACL (not checked here).
+	if info, err := os.Stat(path); err == nil && runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("node key %s is readable by others (mode %o); chmod 600 it", path, info.Mode().Perm())
 	}
 	seed, err := hex.DecodeString(strings.TrimSpace(string(data)))

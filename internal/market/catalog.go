@@ -59,7 +59,11 @@ type Catalog struct {
 	listings map[ListingID]Listing
 	sales    map[ListingID][]ExchangeRef
 	log      []Item
-	head     Hash
+	// logIDs[pos] is the ID of the listing at log position pos, computed once
+	// when it was admitted; it is zero at sale positions. Browse reads it so a
+	// page does not hash its listings again.
+	logIDs []ListingID
+	head   Hash
 }
 
 // NewCatalog returns an empty catalog bound to platform.
@@ -102,6 +106,7 @@ func (c *Catalog) AddListing(l Listing) (ListingID, error) {
 	}
 	c.listings[id] = cloneListing(l)
 	c.log = append(c.log, Item{Listing: cloneListingPtr(l)})
+	c.logIDs = append(c.logIDs, id)
 	c.fold(id[:])
 	return id, nil
 }
@@ -124,6 +129,7 @@ func (c *Catalog) RecordSale(listing ListingID, exchange ExchangeRef, at time.Ti
 	s := Sale{Listing: listing, Exchange: exchange, RecordedAt: at}
 	c.sales[listing] = append(c.sales[listing], exchange)
 	c.log = append(c.log, Item{Sale: &s})
+	c.logIDs = append(c.logIDs, ListingID{})
 	c.fold(s.leaf())
 	return nil
 }
