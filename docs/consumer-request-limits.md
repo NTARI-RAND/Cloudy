@@ -46,6 +46,10 @@ member-local narrative separation and the escrow policy keep their existing
 meaning. These controls apply only to the ten consumer JSON write routes, not
 node relay `/v0/` traffic, unrelated witness daemons or response sizes.
 
+The paid-job routes under `/paid/` (`cloudyd -paid-jobs`) have their own fixed
+16 KiB (16,384-byte) request limit in `internal/paidapi`. The two flags above do
+not change it, and a JSON object that exceeds it receives HTTP 400, not 413.
+
 Memory use is bounded per request, not across simultaneous requests. HTTP timeouts,
 request concurrency limits and reverse-proxy policies remain separate deployment
 concerns. Stores and operator keys retain their existing in-memory/ephemeral
