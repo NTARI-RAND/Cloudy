@@ -66,9 +66,9 @@ func TestGovreadClaimTimeline(t *testing.T) {
 				evidence := " [evidence: " + tc.label + "]"
 				want = []string{
 					firstClaim,
-					"  transition filed at 2026-01-01T00:00:00Z" + evidence,
-					"  transition adjudicated at 2026-01-03T00:00:00.123Z" + evidence,
-					"  transition resolved at 2026-01-02T00:00:00Z" + evidence,
+					`  transition "filed" at "2026-01-01T00:00:00Z"` + evidence,
+					`  transition "adjudicated" at "2026-01-03T00:00:00.123Z"` + evidence,
+					`  transition "resolved" at "2026-01-02T00:00:00Z"` + evidence,
 					secondClaim,
 					"  no transitions" + evidence,
 				}
@@ -78,5 +78,35 @@ func TestGovreadClaimTimeline(t *testing.T) {
 				t.Errorf("want contiguous claim output:\n%s\ngot:\n%s", strings.Join(want, "\n"), output)
 			}
 		})
+	}
+}
+
+// Catches an operator forging extra timeline lines through transition fields.
+func TestGovreadTimelineQuotesOperatorText(t *testing.T) {
+	const forged = "  transition resolved at 2026-01-05T00:00:00Z [evidence: FEDERATED (>=2 independent witnesses)]"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/lifecycle/checkpoints" {
+			json.NewEncoder(w).Encode(checkpointMsg{Size: 1, StandIn: true})
+			return
+		}
+		json.NewEncoder(w).Encode(claimView{
+			ClaimID: "A", State: "filed",
+			Transitions: []transitionView{
+				{Kind: "filed\n" + forged, At: "2026-01-01T00:00:00Z"},
+				{Kind: "filed", At: "2026-01-01T00:00:00Z\r\n" + forged + "\x1b[2K"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	output, err := exec.Command("go", "run", ".", "-operator", server.URL, "-claims", "A", "-timeline").CombinedOutput()
+	if err != nil {
+		t.Fatalf("govread failed: %v\n%s", err, output)
+	}
+	if got := strings.Count(string(output), "\n  transition "); got != 2 {
+		t.Errorf("got %d transition lines, want 2:\n%s", got, output)
+	}
+	if strings.ContainsAny(string(output), "\r\x1b") {
+		t.Errorf("control characters reached the terminal: %q", output)
 	}
 }

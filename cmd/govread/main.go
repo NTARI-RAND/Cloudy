@@ -109,7 +109,8 @@ func main() {
 		fmt.Printf("claim %s: state=%s filed=%s transitions=%d\n", short(id), c.State, c.FiledAt, len(c.Transitions))
 		if *timeline {
 			for _, transition := range c.Transitions {
-				fmt.Printf("  transition %s at %s [evidence: %s]\n", transition.Kind, transition.At, label)
+				// %q keeps operator-supplied text from forging extra lines.
+				fmt.Printf("  transition %q at %q [evidence: %s]\n", transition.Kind, transition.At, label)
 			}
 			if len(c.Transitions) == 0 {
 				fmt.Printf("  no transitions [evidence: %s]\n", label)
