@@ -89,7 +89,7 @@ func setup(t *testing.T) (*Service, *escrow.Escrow, *fakePlacer, *clock) {
 }
 
 func order(maxRun time.Duration) Order {
-	return Order{Buyer: "buyer", MaxRun: maxRun, Work: PlaceRequest{NodeID: node, WorkloadType: "batch_compute",
+	return Order{Buyer: "buyer", MaxRun: maxRun, MaxAmount: rat("1000"), Work: PlaceRequest{NodeID: node, WorkloadType: "batch_compute",
 		ContainerImage: "img@sha256:00", CPUCores: 1, RAMMB: 512}}
 }
 
@@ -346,8 +346,15 @@ func TestRetry_CanceledAfterLastAttemptNeverHandedOut(t *testing.T) {
 		t.Error("a canceled job was retried")
 	}
 
-	// SoHoLINK had saved it after all and offers it to the computer.
-	up := &offering{jobs: []employment.Assignment{{JobID: j.JobID, NodeID: identity.NodeID(node)}, {JobID: "free-job", NodeID: identity.NodeID(node)}}}
+	// SoHoLINK had saved it after all and offers it to the computer, beside
+	// an open paid job and a job Cloudy does not know.
+	fp.err = nil
+	open, err := b.PlaceOrder(context.Background(), order(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := &offering{jobs: []employment.Assignment{{JobID: j.JobID, NodeID: identity.NodeID(node)},
+		{JobID: open.JobID, NodeID: identity.NodeID(node)}, {JobID: "unknown-job", NodeID: identity.NodeID(node)}}}
 	r := &noderelay.Relay{Upstream: up, Now: c.now}
 	b.Attach(r, nil)
 	if err := r.Enroll(context.Background(), identity.NodeID(node), make([]byte, 32)); err != nil {
@@ -358,8 +365,8 @@ func TestRetry_CanceledAfterLastAttemptNeverHandedOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(asgs) != 1 || asgs[0].JobID != "free-job" {
-			t.Errorf("poll %d handed out %+v; want only the job that is not a canceled paid job", i, asgs)
+		if len(asgs) != 1 || asgs[0].JobID != open.JobID {
+			t.Errorf("poll %d handed out %+v; want only the open paid job", i, asgs)
 		}
 		c.add(time.Hour)
 	}
@@ -606,5 +613,44 @@ func TestPlaceViaOrchestrator(t *testing.T) {
 		if err == nil || errors.As(err, &refused) {
 			t.Errorf("%d %s = %v; want an unknown (non-refusal) error", c.status, c.reply, err)
 		}
+	}
+}
+
+// A job Cloudy does not know is never handed out: after a cloudyd restart
+// (jobs live in memory) it may be a job that was canceled or whose hold is
+// gone, and running it would be work nobody pays for (#59 review, point 1).
+func TestClaimHandOff_UnknownJobRefused(t *testing.T) {
+	b, _, _, c := setup(t)
+	if b.ClaimHandOff(node, "0b6c0b4e-2d4f-4a8e-9f3a-1c2d3e4f5a6b", c.now()) {
+		t.Error("a job Cloudy does not know was handed out")
+	}
+}
+
+// The buyer signs the most they accept to have held. If the producer raised
+// the price since the estimate, the order is refused and nothing is held
+// (#59 review, point 2; decision 0003).
+func TestPlaceOrder_PriceAboveBuyersMaximum(t *testing.T) {
+	b, esc, fp, _ := setup(t)
+	saw, _ := b.Estimate(node, time.Hour) // 3/5000
+	if err := b.SetOffer(Offer{NodeID: node, Producer: "producer", Terms: terms(t, 10000)}); err != nil {
+		t.Fatal(err) // the producer doubles the price
+	}
+	o := order(time.Hour)
+	o.MaxAmount = saw
+	if _, err := b.PlaceOrder(context.Background(), o); !errors.Is(err, ErrPriceAbove) {
+		t.Errorf("order after a price rise = %v; want ErrPriceAbove", err)
+	}
+	if len(fp.ids) != 0 {
+		t.Error("an order above the buyer's maximum reached the coordinator")
+	}
+	ratEq(t, "buyer", esc.Balance("buyer"), "1")
+
+	o.MaxAmount = nil
+	if _, err := b.PlaceOrder(context.Background(), o); !errors.Is(err, ErrBadOrder) {
+		t.Errorf("order with no maximum = %v; want ErrBadOrder", err)
+	}
+	o.MaxAmount = rat("3/2500") // exactly the new price
+	if j, err := b.PlaceOrder(context.Background(), o); err != nil || j.Held.Cmp(rat("3/2500")) != 0 {
+		t.Errorf("order at exactly the maximum = %v, %v; want placed", j, err)
 	}
 }

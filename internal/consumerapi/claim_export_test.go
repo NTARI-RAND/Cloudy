@@ -92,7 +92,7 @@ func TestClaimExportVerifiesOfflineWithoutNarrative(t *testing.T) {
 	if export.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", export.Code, export.Body.String())
 	}
-	if export.Header().Get("Content-Type") != "application/json" || export.Header().Get("Content-Disposition") != `attachment; filename="claim-`+idHex+`.json"` {
+	if export.Header().Get("X-Content-Type-Options") != "nosniff" || export.Header().Get("Content-Type") != "application/json" || export.Header().Get("Content-Disposition") != `attachment; filename="claim-`+idHex+`.json"` {
 		t.Fatalf("download headers: %v", export.Header())
 	}
 	if bytes.Contains(export.Body.Bytes(), []byte(narrative)) || bytes.Contains(export.Body.Bytes(), []byte("narrative")) {
@@ -143,6 +143,7 @@ func TestClaimExportRejectsMalformedOrMissingIDs(t *testing.T) {
 	}{
 		{"not-hex", http.StatusBadRequest},
 		{strings.Repeat("a", 62), http.StatusBadRequest},
+		{strings.Repeat("a", 66), http.StatusBadRequest},
 		{strings.Repeat("0", 64), http.StatusNotFound},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
