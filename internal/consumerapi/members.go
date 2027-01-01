@@ -62,6 +62,23 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// AccountKey returns the registered public key behind an account ID (hex),
+// so other member-facing services in this process (paid jobs) can verify a
+// member's signature against the same directory.
+func (s *Server) AccountKey(account string) (ed25519.PublicKey, bool) {
+	id, ok := decodeHex32(account)
+	if !ok || hx(id[:]) != account {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pub, ok := s.byAccount[economy.AccountID(id)]
+	if !ok {
+		return nil, false
+	}
+	return append(ed25519.PublicKey(nil), pub...), true
+}
+
 type distributionDTO struct {
 	// Counts per LBTAS level, keyed by the level's name — never averaged into a
 	// score. Total is transaction volume, not a denominator.

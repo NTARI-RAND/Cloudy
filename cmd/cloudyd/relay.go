@@ -25,18 +25,20 @@ type relayConfig struct {
 	Orchestrator string        // orchestrator base URL; empty disables the relay
 	OperatorID   string        // the operator slug the credential was enrolled under
 	KeysDir      string        // the operator's 7 key-seed files (cloudy-enroll -keys)
-	NodesFile    string        // lines of "<node-id> <base64 ed25519 public key>"
+	NodesFile    string        // lines of "<node-id> <base64 ed25519 public key>"; node IDs are lowercase UUIDs
 	Beat, Poll   time.Duration // roll-up windows; 0 = package defaults
 }
 
-// newRelay builds the relay and enrolls the listed nodes, upstream first.
-func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, error) {
+// newRelay builds the relay and enrolls the listed nodes, upstream first. It
+// also returns the operator-credential signer, so other operator calls (paid
+// job placement) use the same credential.
+func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, func(*http.Request) error, error) {
 	if cfg.OperatorID == "" || cfg.KeysDir == "" {
-		return nil, fmt.Errorf("-orchestrator needs -operator-id and -operator-keys")
+		return nil, nil, fmt.Errorf("-orchestrator needs -operator-id and -operator-keys")
 	}
 	ks, err := opcred.LoadKeyset(cfg.KeysDir)
 	if err != nil {
-		return nil, fmt.Errorf("load operator keys: %w", err)
+		return nil, nil, fmt.Errorf("load operator keys: %w", err)
 	}
 	signer := opcred.NewTransmissionSigner(cfg.OperatorID, ks)
 	operatorAuth := func(req *http.Request) error {
@@ -56,15 +58,15 @@ func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, error) {
 	if cfg.NodesFile != "" {
 		nodes, err := readNodes(cfg.NodesFile)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, n := range nodes {
 			if err := r.Enroll(ctx, n.id, n.pub); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	return r, nil
+	return r, operatorAuth, nil
 }
 
 type enrolledNode struct {
@@ -74,7 +76,10 @@ type enrolledNode struct {
 
 // readNodes parses the nodes file: one "<node-id> <base64 public key>" per
 // line; blank lines and lines starting with # are skipped. It holds machine
-// IDs and public keys only — never anything that names a person.
+// IDs and public keys only — never anything that names a person. Node IDs
+// are lowercase UUIDs. Nodes enrolled under SoHoLINK's older participant flow
+// are not converted to operator nodes; leave them out of this file (see
+// noderelay.EnrollViaOrchestrator).
 func readNodes(path string) ([]enrolledNode, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -96,7 +101,11 @@ func readNodes(path string) ([]enrolledNode, error) {
 		if err != nil || len(pub) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("%s:%d: public key must be base64 of %d bytes", path, line, ed25519.PublicKeySize)
 		}
-		out = append(out, enrolledNode{id: identity.NodeID(fields[0]), pub: pub})
+		id := identity.NodeID(fields[0])
+		if !noderelay.ValidNodeID(id) {
+			return nil, fmt.Errorf("%s:%d: node ID %q must be a lowercase UUID (the agent creates one on first run; see its -node-id-file)", path, line, fields[0])
+		}
+		out = append(out, enrolledNode{id: id, pub: pub})
 	}
 	return out, sc.Err()
 }
