@@ -12,25 +12,24 @@ import (
 
 var errMarketQuery = errors.New("invalid marketplace query")
 
-func (s *Server) parseMarketQuery(raw string) (market.ListingQuery, bool, error) {
+func (s *Server) parseMarketQuery(raw string) (market.ListingQuery, error) {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
-		return market.ListingQuery{}, false, errMarketQuery
+		return market.ListingQuery{}, errMarketQuery
 	}
 	for _, name := range []string{"category", "maker", "limit", "cursor"} {
 		if len(values[name]) > 1 {
-			return market.ListingQuery{}, false, errMarketQuery
+			return market.ListingQuery{}, errMarketQuery
 		}
 	}
 	q, err := marketFilters(values)
 	if err != nil {
-		return q, false, err
+		return q, err
 	}
-	paged := values.Has("limit") || values.Has("cursor")
-	if paged {
-		q.Limit, q.Start, err = marketPageBounds(values, hx(s.logID[:]))
-	}
-	return q, paged, err
+	// NewServer generates a fresh operator key and log ID. If the key becomes
+	// persistent, cursors for the in-memory catalogue need a fresh instance ID.
+	q.Limit, q.Start, err = marketPageBounds(values, hx(s.logID[:]))
+	return q, err
 }
 
 func marketFilters(values url.Values) (market.ListingQuery, error) {
