@@ -98,3 +98,7 @@ append positions to the running instance's log ID. Stale tokens return 400.
 Pages avoid full-log/category/sales-history copies. Sparse filters can still scan
 the remaining catalogue. See `docs/marketplace-browse.md` for query syntax and
 compatibility limits.
+
+### Signed reference discovery
+
+`GET /api/v1/claims/{id}/references` exposes accepted structural edges in append order, with bounded pages and complete signed fields. Decimal-string nanoseconds preserve independent signature verification; no narrative is included and no relationship becomes a truth score. `TestReferenceDiscoveryPages`, `TestReferenceDiscoveryEmptyAndAppend`, `TestReferenceDiscoveryBounds`, `TestReferenceDiscoveryValidation`, `TestReferenceDiscoveryRejectsCursorFromPreviousInstance`, `TestReferenceDiscoveryRejectsMalformedInstanceCursor`, and `TestReferenceDiscoveryRejectsMalformedQuery` bind filtering, cursor stability, signature/precision preservation, privacy, and invalid-input behavior. Cursors bind append positions to the running instance's log ID. Stale cursors and malformed queries return 400. This additive read does not change the techtree's single-writer stand-in status.
