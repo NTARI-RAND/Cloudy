@@ -30,8 +30,12 @@ type referenceQuery struct {
 	cursor, limit int
 }
 
-func parseReferenceQuery(q url.Values) (referenceQuery, error) {
+func (s *Server) parseReferenceQuery(raw string) (referenceQuery, error) {
 	result := referenceQuery{limit: 50}
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return result, errors.New("malformed query string")
+	}
 	for _, name := range []string{"direction", "kind", "cursor", "limit"} {
 		if len(q[name]) > 1 {
 			return result, errors.New("reference query parameters must not be repeated")
@@ -48,31 +52,21 @@ func parseReferenceQuery(q url.Values) (referenceQuery, error) {
 	if _, present := q["kind"]; present && result.kind == "" {
 		return result, errors.New("kind must name an existing reference kind")
 	}
-	var err error
-	result.cursor, err = parsePageNumber(q.Get("cursor"), 0)
-	if err != nil {
-		return result, err
-	}
-	if _, present := q["limit"]; present {
-		result.limit, err = parsePageNumber(q.Get("limit"), -1)
-	}
-	return result, err
-}
-
-func parsePageNumber(raw string, fallback int) (int, error) {
-	if raw == "" {
-		return fallback, nil
-	}
-	for _, c := range raw {
-		if c < '0' || c > '9' {
-			return 0, errors.New("cursor and limit must be unsigned decimal integers")
+	// Cursors share the marketplace's "<log ID>:<position>" form, so a position
+	// from an earlier in-memory log is refused instead of skipping references.
+	if cursor := q.Get("cursor"); cursor != "" {
+		result.cursor, err = marketCursorPosition(cursor, hx(s.logID[:]))
+		if err != nil {
+			return result, errors.New("cursor is malformed or from an earlier run; restart without a cursor")
 		}
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, errors.New("cursor or limit exceeds integer range")
+	if q.Has("limit") {
+		result.limit, err = marketPageNumber(q.Get("limit"))
+		if err != nil {
+			return result, errors.New("limit must be an integer from 1 through 100")
+		}
 	}
-	return n, nil
+	return result, nil
 }
 
 func (s *Server) handleGetReferences(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +75,7 @@ func (s *Server) handleGetReferences(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "claim id must be 32-byte hex")
 		return
 	}
-	query, err := parseReferenceQuery(r.URL.Query())
+	query, err := s.parseReferenceQuery(r.URL.RawQuery)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -103,7 +97,7 @@ func (s *Server) handleGetReferences(w http.ResponseWriter, r *http.Request) {
 	}
 	cursor := ""
 	if next >= 0 {
-		cursor = strconv.Itoa(next)
+		cursor = hx(s.logID[:]) + ":" + strconv.Itoa(next)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		References []referenceExport `json:"references"`
