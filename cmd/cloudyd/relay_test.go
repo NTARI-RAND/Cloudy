@@ -76,14 +76,14 @@ func TestNewRelayEnrollsUnderOperatorCredential(t *testing.T) {
 	defer orch.Close()
 
 	cfg := relayConfig{Orchestrator: orch.URL, OperatorID: "cloudy", KeysDir: dir, NodesFile: nodes}
-	if _, err := newRelay(context.Background(), cfg); err != nil {
+	if _, _, err := newRelay(context.Background(), cfg); err != nil {
 		t.Fatalf("newRelay: %v", err)
 	}
 	if len(enrolled) != 1 || enrolled[0] != "/operators/nodes 0b6c0b4e-2d4f-4a8e-9f3a-1c2d3e4f5a6b" {
 		t.Errorf("enrollments = %v, want the node at /operators/nodes", enrolled)
 	}
 	cfg.KeysDir = ""
-	if _, err := newRelay(context.Background(), cfg); err == nil {
+	if _, _, err := newRelay(context.Background(), cfg); err == nil {
 		t.Error("newRelay started without an operator credential")
 	}
 }

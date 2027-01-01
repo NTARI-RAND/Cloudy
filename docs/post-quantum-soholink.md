@@ -5,13 +5,11 @@ assignments from the configured coordinator. Operator and coordinator signing
 can be upgraded separately. Ed25519 remains the default for both settings
 until the operator changes them.
 
-Keep this change in draft until the published upstream tag that contains #22
-is available. The review branch uses a temporary fork pin from
-[sohocloud-protocol #22](https://github.com/NTARI-RAND/sohocloud-protocol/pull/22).
+Cloudy requires sohocloud-protocol v0.5.0, the first published version with
+ML-DSA-65 signing
+([sohocloud-protocol #22](https://github.com/NTARI-RAND/sohocloud-protocol/pull/22)).
 The [response-framing migration](https://github.com/NTARI-RAND/Cloudy/pull/37)
-must land first. Then require the published tag, remove the fork replacement,
-and rerun the build and tests with the workspace disabled. Build both projects
-with Go 1.27 or later.
+must land first. Build both projects with Go 1.27 or later.
 
 The newer protocol includes the signed wire format change from v0.2.0.
 Cloudy built against it cannot interoperate with SoHoLINK on protocol v0.1.0,

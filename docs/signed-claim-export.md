@@ -42,8 +42,16 @@ signed byte representation; JSON field order and whitespace are immaterial.
 `internal/consumerapi/claim_export_test.go` exercises registration, signed
 ingestion, public download and independent reconstruction from the file bytes.
 It verifies the signature and ID without using the server's export/ingestion
-DTOs. Mutating any signed component, including one timestamp nanosecond or one
-nonce byte, fails verification. The existing summary remains unchanged.
+DTOs. Its tamper cases mutate the reconstructed claim and check that
+`techtree.Claim.Verify` rejects the changes, including a single timestamp
+nanosecond or nonce byte. The export leaves the existing summary unchanged.
+
+## Narrative privacy
+
+The narrative commitments use unsalted SHA-256. A reader can recognize repeated
+values or confirm a guess about short or predictable text, even after the
+original has been erased from the Locker. Keep personal data out of the
+committed narratives.
 
 ## What verification establishes
 
