@@ -1,7 +1,9 @@
 package opcred
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"sync"
@@ -67,6 +69,41 @@ func NewTransmissionSigner(operatorID string, ks *Keyset) *TransmissionSigner {
 // Next returns the next signed transmission: fresh nonce, strictly increased
 // Seq, current timestamp, and the next key pair in the rotation cycle.
 func (s *TransmissionSigner) Next() (operator.OperatorTransmission, error) {
+	tx, err := s.nextFields()
+	if err != nil {
+		return operator.OperatorTransmission{}, err
+	}
+	if err := s.ks.signTransmission(&tx, tx.Idx0, tx.Idx1); err != nil {
+		return operator.OperatorTransmission{}, err
+	}
+	return tx, nil
+}
+
+// AuthorizeUpgrade binds the pending ML-DSA-65 keyset to the destination
+// coordinator using the operator's current Ed25519 keys.
+func (s *TransmissionSigner) AuthorizeUpgrade(coordinatorID string, replacement *Keyset) (operator.OperatorTransmission, error) {
+	if coordinatorID == "" || replacement == nil || s.ks.Algorithm() != operator.AlgoEd25519 || replacement.Algorithm() != operator.AlgoMLDSA65 {
+		return operator.OperatorTransmission{}, operator.ErrInvalidReplacementKeyset
+	}
+	for i := 0; i < operator.KeyIndexCount; i++ {
+		for j := 0; j < operator.KeyIndexCount; j++ {
+			if subtle.ConstantTimeCompare(s.ks.seed(i), replacement.seed(j)) == 1 {
+				return operator.OperatorTransmission{}, fmt.Errorf("opcred: cannot reuse a legacy seed in the replacement keyset")
+			}
+		}
+	}
+
+	tx, err := s.nextFields()
+	if err != nil {
+		return operator.OperatorTransmission{}, err
+	}
+	payload := tx.KeysetUpgradeBytes(coordinatorID, replacement.PublicKeys())
+	tx.Sig0 = ed25519.Sign(s.ks.priv[tx.Idx0], payload)
+	tx.Sig1 = ed25519.Sign(s.ks.priv[tx.Idx1], payload)
+	return tx, nil
+}
+
+func (s *TransmissionSigner) nextFields() (operator.OperatorTransmission, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -84,8 +121,9 @@ func (s *TransmissionSigner) Next() (operator.OperatorTransmission, error) {
 		TsUnixNano: s.now().UnixNano(),
 		Nonce:      nonce,
 		Seq:        s.seq,
-		Algo:       operator.AlgoEd25519,
+		Algo:       s.ks.Algorithm(),
+		Idx0:       pair[0],
+		Idx1:       pair[1],
 	}
-	tx.Sign(s.ks.priv[pair[0]], s.ks.priv[pair[1]], pair[0], pair[1])
 	return tx, nil
 }

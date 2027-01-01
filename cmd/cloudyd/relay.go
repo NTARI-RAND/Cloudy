@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/NTARI-RAND/sohocloud-protocol/identity"
+	"github.com/NTARI-RAND/sohocloud-protocol/operator"
 
 	"github.com/NTARI-RAND/Cloudy/internal/coord"
 	"github.com/NTARI-RAND/Cloudy/internal/noderelay"
@@ -22,8 +23,9 @@ import (
 // 0001): the orchestrator, this frontend's operator credential, and the nodes
 // it vouches for.
 type relayConfig struct {
-	Orchestrator string        // orchestrator base URL; empty disables the relay
-	OperatorID   string        // the operator slug the credential was enrolled under
+	Orchestrator string // orchestrator base URL; empty disables the relay
+	OperatorID   string // the operator slug the credential was enrolled under
+	KeyAlgorithm string
 	KeysDir      string        // the operator's 7 key-seed files (cloudy-enroll -keys)
 	NodesFile    string        // lines of "<node-id> <base64 ed25519 public key>"; node IDs are lowercase UUIDs
 	Beat, Poll   time.Duration // roll-up windows; 0 = package defaults
@@ -36,7 +38,11 @@ func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, func(*htt
 	if cfg.OperatorID == "" || cfg.KeysDir == "" {
 		return nil, nil, fmt.Errorf("-orchestrator needs -operator-id and -operator-keys")
 	}
-	ks, err := opcred.LoadKeyset(cfg.KeysDir)
+	algorithm := cfg.KeyAlgorithm
+	if algorithm == "" {
+		algorithm = operator.AlgoEd25519
+	}
+	ks, err := opcred.LoadKeysetForAlgorithm(cfg.KeysDir, algorithm)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load operator keys: %w", err)
 	}
@@ -46,7 +52,7 @@ func newRelay(ctx context.Context, cfg relayConfig) (*noderelay.Relay, func(*htt
 		if err != nil {
 			return err
 		}
-		req.Header.Set(opcred.OperatorHeaderName, opcred.EncodeOperatorHeader(tx))
+		opcred.SetOperatorHeaders(req.Header, tx)
 		return nil
 	}
 	r := &noderelay.Relay{

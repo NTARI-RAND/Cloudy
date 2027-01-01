@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -21,11 +23,13 @@ import (
 	"github.com/NTARI-RAND/sohocloud-protocol/identity"
 	"github.com/NTARI-RAND/sohocloud-protocol/listing"
 	"github.com/NTARI-RAND/sohocloud-protocol/liveness"
+	"github.com/NTARI-RAND/sohocloud-protocol/operator"
 	"github.com/NTARI-RAND/sohocloud-protocol/transport/httpjson"
 
 	"github.com/NTARI-RAND/Cloudy/internal/contribute"
 	"github.com/NTARI-RAND/Cloudy/internal/coord"
 	"github.com/NTARI-RAND/Cloudy/internal/noderelay"
+	"github.com/NTARI-RAND/Cloudy/internal/opcred"
 )
 
 // fakeCoord is a coordinator that checks what a real one checks — every node
@@ -223,9 +227,15 @@ func TestLoopLifecycle(t *testing.T) {
 
 func TestLoopRefusesForgedAssignment(t *testing.T) {
 	l, fc := harness(t, contribute.Pinned, nil)
-	_, impostor := genKey(t)
-	a := employment.Assignment{JobID: "f1", NodeID: l.Node, Spec: employment.JobSpec{Workload: "compute"}}
+	impostorPub, impostor := genKey(t)
+	a := employment.Assignment{
+		JobID: "f1", NodeID: l.Node, OfferedAt: time.Now().UTC(),
+		Spec: employment.JobSpec{Workload: "compute"},
+	}
 	a.Sign(impostor)
+	if !a.Verify(impostorPub) {
+		t.Fatal("assignment fixture does not verify under its signing key")
+	}
 	fc.queue = append(fc.queue, a)
 
 	if err := l.PollOnce(context.Background()); err != nil {
@@ -347,10 +357,68 @@ func TestNodeKeyFile(t *testing.T) {
 // federation — and the full lifecycle still works, with the node's signatures
 // intact at the orchestrator and heartbeats rolled up on the way.
 func TestLoopThroughFrontendRelay(t *testing.T) {
+	t.Run("ed25519", func(t *testing.T) { testLoopThroughFrontendRelay(t, false) })
+	t.Run("ml-dsa-65", func(t *testing.T) { testLoopThroughFrontendRelay(t, true) })
+}
+
+func testLoopThroughFrontendRelay(t *testing.T, pq bool) {
 	l, fc := harness(t, contribute.Pinned, nil)
 	ctx := context.Background()
 
 	relay := &noderelay.Relay{Upstream: fc}
+	var coordinatorKey *mldsa.PrivateKey
+	if pq {
+		var err error
+		coordinatorKey, err = mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.CoordKey = nil
+		l.CoordMLDSA65Key = coordinatorKey.PublicKey().Bytes()
+		ks, err := opcred.GenerateKeysetForAlgorithm(operator.AlgoMLDSA65)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth := opcred.NewTransmissionSigner("cloudy", ks)
+		handler := httpjson.Handler(fc)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var tx struct {
+				OperatorID string `json:"operator_id"`
+				TsUnixNano int64  `json:"ts_unix_nano"`
+				Seq        uint64 `json:"seq"`
+				Algo       string `json:"algo"`
+				Nonce      []byte `json:"nonce"`
+				Idx0       int    `json:"idx0"`
+				Idx1       int    `json:"idx1"`
+			}
+			dec := base64.StdEncoding.DecodeString
+			payload, err := dec(r.Header.Get(opcred.OperatorHeaderName))
+			if err != nil || json.Unmarshal(payload, &tx) != nil {
+				http.Error(w, "invalid operator metadata", http.StatusUnauthorized)
+				return
+			}
+			sig0, err0 := dec(r.Header.Get("X-SohoCloud-Operator-Signature-0"))
+			sig1, err1 := dec(r.Header.Get("X-SohoCloud-Operator-Signature-1"))
+			message := operator.OperatorTransmission{
+				OperatorID: tx.OperatorID, TsUnixNano: tx.TsUnixNano, Seq: tx.Seq, Algo: tx.Algo,
+				Nonce: tx.Nonce, Idx0: tx.Idx0, Idx1: tx.Idx1, Sig0: sig0, Sig1: sig1,
+			}
+			if err0 != nil || err1 != nil || message.OperatorID != "cloudy" || message.Verify(ks.KeyMap()) != nil {
+				http.Error(w, "invalid operator signatures", http.StatusUnauthorized)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}))
+		t.Cleanup(upstream.Close)
+		relay.Upstream = coord.DialAsOperator(upstream.URL, func(req *http.Request) error {
+			tx, err := auth.Next()
+			if err != nil {
+				return err
+			}
+			opcred.SetOperatorHeaders(req.Header, tx)
+			return nil
+		})
+	}
 	if err := relay.Enroll(ctx, l.Node, l.Key.Public().(ed25519.PublicKey)); err != nil {
 		t.Fatal(err)
 	}
@@ -368,6 +436,13 @@ func TestLoopThroughFrontendRelay(t *testing.T) {
 	}
 	fc.assign(l.Node, "r1", "compute", "via-frontend")
 	fc.assign(l.Node, "r2", "print")
+	if pq {
+		for i := range fc.queue {
+			if err := fc.queue[i].SignMLDSA65(coordinatorKey); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	if err := l.PollOnce(ctx); err != nil {
 		t.Fatalf("PollOnce through the frontend: %v", err)
 	}
@@ -385,5 +460,31 @@ func TestLoopThroughFrontendRelay(t *testing.T) {
 	l.Coord = coord.Dial(front.URL)
 	if err := l.PollOnce(ctx); err == nil {
 		t.Error("the frontend served a node that did not sign its request")
+	}
+}
+
+func TestLoopAcceptsOnlyConfiguredMLDSA65Assignments(t *testing.T) {
+	loop, coordinator := harness(t, contribute.Pinned, nil)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop.CoordMLDSA65Key = key.PublicKey().Bytes()
+	legacy := employment.Assignment{JobID: "legacy", NodeID: loop.Node, OfferedAt: time.Now(), Spec: employment.JobSpec{Workload: "compute"}}
+	legacy.Sign(coordinator.coordKey)
+	postQuantum := legacy
+	postQuantum.JobID = "post-quantum"
+	if err := postQuantum.SignMLDSA65(key); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.queue = append(coordinator.queue, legacy, postQuantum)
+	if err := loop.PollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := coordinator.declines["legacy"]; !ok {
+		t.Fatal("accepted legacy signature under updated trust")
+	}
+	if _, ok := coordinator.reports["post-quantum"]; !ok {
+		t.Fatal("did not execute trusted ML-DSA-65 assignment")
 	}
 }

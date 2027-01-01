@@ -244,9 +244,10 @@ func TestRelayForwardsUnchangedUnderOperatorCredential(t *testing.T) {
 	if err != nil || len(jobs) != 2 {
 		t.Fatalf("poll: %d jobs, %v", len(jobs), err)
 	}
-	rep := employment.JobReport{JobID: "j1", NodeID: node}
+	now := r.clk.Now().UTC()
+	rep := employment.JobReport{JobID: "j1", NodeID: node, StartedAt: now, FinishedAt: now}
 	rep.Sign(priv)
-	dec := employment.Decline{JobID: "j2", NodeID: node, Reason: employment.DeclineCapacity}
+	dec := employment.Decline{JobID: "j2", NodeID: node, DeclinedAt: now, Reason: employment.DeclineCapacity}
 	dec.Sign(priv)
 	if err := c.ReportJob(ctx, rep); err != nil {
 		t.Fatalf("report: %v", err)
@@ -334,7 +335,8 @@ func TestRelayCachesPolls(t *testing.T) {
 	if n := r.orch.count("poll"); n != 1 {
 		t.Fatalf("orchestrator saw %d polls for 5 inside one window, want 1", n)
 	}
-	rep := employment.JobReport{JobID: "j1", NodeID: node}
+	now := r.clk.Now().UTC()
+	rep := employment.JobReport{JobID: "j1", NodeID: node, StartedAt: now, FinishedAt: now}
 	rep.Sign(priv)
 	if err := c.ReportJob(ctx, rep); err != nil {
 		t.Fatal(err)
@@ -357,32 +359,44 @@ func TestRelayRefusesWhatItCannotVouchFor(t *testing.T) {
 	ctx := context.Background()
 	const node = identity.NodeID("node-d")
 	priv := r.enroll(t, node)
-	_, stranger := key(t)
+	strangerPub, stranger := key(t)
+	now := r.clk.Now().UTC()
 
 	// An unknown node cannot use the relay at all.
-	if err := r.client("node-unknown", stranger).Heartbeat(ctx, liveness.Heartbeat{NodeID: "node-unknown", Seq: 1}); err == nil {
+	unknownBeat := liveness.Heartbeat{NodeID: "node-unknown", SentAt: now, Seq: 1}
+	unknownBeat.Sign(stranger)
+	if err := r.client("node-unknown", stranger).Heartbeat(ctx, unknownBeat); err == nil {
 		t.Error("an unenrolled node was relayed")
 	}
 	// An enrolled node's request carrying a message signed by another key.
 	c := r.client(node, priv)
-	forged := listing.CapabilityListing{NodeID: node, Seq: 1}
+	forged := listing.CapabilityListing{NodeID: node, IssuedAt: now, Seq: 1}
 	forged.Sign(stranger)
+	if !forged.Verify(strangerPub) {
+		t.Fatal("listing fixture does not verify under its signing key")
+	}
 	if err := c.SubmitListing(ctx, forged); err == nil {
 		t.Error("a forged listing was relayed")
 	}
 	// Forged job outcomes: a report or decline signed by another key.
-	badRep := employment.JobReport{JobID: "x", NodeID: node}
+	badRep := employment.JobReport{JobID: "x", NodeID: node, StartedAt: now, FinishedAt: now}
 	badRep.Sign(stranger)
+	if !badRep.Verify(strangerPub) {
+		t.Fatal("report fixture does not verify under its signing key")
+	}
 	if err := c.ReportJob(ctx, badRep); err == nil {
 		t.Error("a forged report was relayed")
 	}
-	badDec := employment.Decline{JobID: "y", NodeID: node, Reason: employment.DeclineCapacity}
+	badDec := employment.Decline{JobID: "y", NodeID: node, DeclinedAt: now, Reason: employment.DeclineCapacity}
 	badDec.Sign(stranger)
+	if !badDec.Verify(strangerPub) {
+		t.Fatal("decline fixture does not verify under its signing key")
+	}
 	if err := c.Decline(ctx, badDec); err == nil {
 		t.Error("a forged decline was relayed")
 	}
 	// A stale listing Seq.
-	ok := listing.CapabilityListing{NodeID: node, Seq: 5}
+	ok := listing.CapabilityListing{NodeID: node, IssuedAt: now, Seq: 5}
 	ok.Sign(priv)
 	if err := c.SubmitListing(ctx, ok); err != nil {
 		t.Fatal(err)

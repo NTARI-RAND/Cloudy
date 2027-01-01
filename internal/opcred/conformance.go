@@ -81,11 +81,11 @@ func NewConformanceResponder(operatorID string, ks *Keyset) *ConformanceResponde
 
 // validateChallengeFields rejects a malformed challenge before any key is
 // touched. Errors are the protocol's own, so callers can map them directly.
-func validateChallengeFields(nonce []byte, algo string) error {
+func (c *ConformanceResponder) validateChallengeFields(nonce []byte, algo string) error {
 	if len(nonce) < operator.MinNonceLen {
 		return operator.ErrNonceTooShort
 	}
-	if algo != operator.AlgoEd25519 {
+	if algo != c.ks.Algorithm() {
 		return operator.ErrUnknownAlgo
 	}
 	return nil
@@ -99,7 +99,7 @@ func validateChallengeFields(nonce []byte, algo string) error {
 // domain tag differs from the transmission tag, so the signatures produced
 // here can never replay as a live transmission.
 func (c *ConformanceResponder) AnswerA(ch ChallengeA) (ResponseA, error) {
-	if err := validateChallengeFields(ch.Nonce, ch.Algo); err != nil {
+	if err := c.validateChallengeFields(ch.Nonce, ch.Algo); err != nil {
 		return ResponseA{}, err
 	}
 	if ch.Idx0 < 0 || ch.Idx0 >= operator.KeyIndexCount ||
@@ -126,7 +126,9 @@ func (c *ConformanceResponder) AnswerA(ch ChallengeA) (ResponseA, error) {
 		Challenge:  canonical,
 		Algo:       ch.Algo,
 	}
-	cr.Sign(c.ks.priv[ch.Idx0], c.ks.priv[ch.Idx1], ch.Idx0, ch.Idx1)
+	if err := c.ks.signConformance(&cr, ch.Idx0, ch.Idx1); err != nil {
+		return ResponseA{}, err
+	}
 
 	return ResponseA{
 		ChallengeID:    ch.ChallengeID,
@@ -144,7 +146,7 @@ func (c *ConformanceResponder) AnswerA(ch ChallengeA) (ResponseA, error) {
 // indices and signatures. The coordinator rebuilds the transmission and runs
 // the real protocol Verify.
 func (c *ConformanceResponder) AnswerB(ch ChallengeB) (ResponseB, error) {
-	if err := validateChallengeFields(ch.Nonce, ch.Algo); err != nil {
+	if err := c.validateChallengeFields(ch.Nonce, ch.Algo); err != nil {
 		return ResponseB{}, err
 	}
 
@@ -160,7 +162,9 @@ func (c *ConformanceResponder) AnswerB(ch ChallengeB) (ResponseB, error) {
 		Seq:        ch.Seq,
 		Algo:       ch.Algo,
 	}
-	tx.Sign(c.ks.priv[pair[0]], c.ks.priv[pair[1]], pair[0], pair[1])
+	if err := c.ks.signTransmission(&tx, pair[0], pair[1]); err != nil {
+		return ResponseB{}, err
+	}
 
 	return ResponseB{
 		ChallengeID: ch.ChallengeID,
