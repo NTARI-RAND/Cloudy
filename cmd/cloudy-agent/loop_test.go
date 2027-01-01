@@ -223,9 +223,15 @@ func TestLoopLifecycle(t *testing.T) {
 
 func TestLoopRefusesForgedAssignment(t *testing.T) {
 	l, fc := harness(t, contribute.Pinned, nil)
-	_, impostor := genKey(t)
-	a := employment.Assignment{JobID: "f1", NodeID: l.Node, Spec: employment.JobSpec{Workload: "compute"}}
+	impostorPub, impostor := genKey(t)
+	a := employment.Assignment{
+		JobID: "f1", NodeID: l.Node, OfferedAt: time.Now().UTC(),
+		Spec: employment.JobSpec{Workload: "compute"},
+	}
 	a.Sign(impostor)
+	if !a.Verify(impostorPub) {
+		t.Fatal("assignment fixture does not verify under its signing key")
+	}
 	fc.queue = append(fc.queue, a)
 
 	if err := l.PollOnce(context.Background()); err != nil {
