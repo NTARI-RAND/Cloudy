@@ -98,3 +98,7 @@ append positions to the running instance's log ID. Stale tokens return 400.
 Pages avoid full-log/category/sales-history copies. Sparse filters can still scan
 the remaining catalogue. See `docs/marketplace-browse.md` for query syntax and
 compatibility limits.
+
+### Witness key-file custody
+
+`witnessd -seed-file` checks regular-file type, effective-user ownership, owner-only permissions, and macOS extended ACLs on the opened file before reading a bounded hexadecimal seed. Unsupported platform/build access checks fail closed. `TestWitnessSeedFileIdentity`, `TestWitnessSeedFileRejectsUnsafeInput`, `TestWitnessSeedFileRejectsSymlink`, `TestWitnessSeedFileRejectsACL` (macOS), and `TestWitnessSeedCompatibility` bind stable public identity, startup refusal, private-material exclusion from diagnostics, and legacy/demo behavior. This persists key identity only: rollback memory remains ephemeral, trust on first checkpoint remains, and no federation or registry is introduced.
